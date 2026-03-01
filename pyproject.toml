@@ -35,6 +35,8 @@ where = ["src"]
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+
+[tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
 ignore = []
 
@@ -53,6 +55,10 @@ strict = true
 warn_return_any = true
 warn_unused_ignores = true
 disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["typer", "rich", "pythonjsonlogger", "dotenv"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 source = ["src"]
