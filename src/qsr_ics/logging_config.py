@@ -9,7 +9,7 @@ from qsr_ics.config import get_log_dir_path
 
 
 def setup_logging() -> None:
-    """Configure root logger: JSON formatter, file handler to LOG_DIR/YYYY-MM-DD.jsonl."""
+    """Configure logger qsr_ics: JSON formatter, file to LOG_DIR/YYYY-MM-DD.jsonl. Idempotent."""
     log_dir = get_log_dir_path()
     today = datetime.now().strftime("%Y-%m-%d")
     log_file = log_dir / f"{today}.jsonl"

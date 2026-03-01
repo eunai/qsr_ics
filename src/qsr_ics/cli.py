@@ -1,4 +1,4 @@
-"""CLI entrypoint: Typer app, Rich rendering. Phase 01 foundation only."""
+"""CLI entrypoint: Typer + Rich. Phase 01 only. No business logic in CLI (project_spec §5)."""
 
 import typing
 from pathlib import Path
