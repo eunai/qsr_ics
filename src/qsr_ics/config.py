@@ -20,3 +20,10 @@ def get_log_dir_path() -> Path:
     path = Path(LOG_DIR)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def get_database_path() -> Path:
+    """Return DATABASE_PATH as a Path; ensure parent directory exists."""
+    path = Path(DATABASE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
