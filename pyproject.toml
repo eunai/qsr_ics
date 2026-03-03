@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qsr_ics"
-version = "1.1.0"
+version = "1.5.1"
 description = "CLI pipeline (Python 3.13+): QSR schedule .eml → weekly .ics calendar files"
 readme = "README.md"
 requires-python = ">=3.13"

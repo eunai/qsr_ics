@@ -1,0 +1,138 @@
+"""ICS export stage (Phase 03): DB work week -> .ics file."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from icalendar import Calendar, Event, Timezone, TimezoneDaylight, TimezoneStandard
+
+from qsr_ics.persistence import ScheduleRepository
+
+
+def _sanitize_employee_for_filename(employee_display_name: str) -> str:
+    """Convert display name into filesystem-friendly token."""
+    normalized = "".join(ch if ch.isalnum() else "_" for ch in employee_display_name.strip())
+    compact = "_".join(part for part in normalized.split("_") if part)
+    return compact or "employee"
+
+
+def build_export_filename(employee_display_name: str, week_start: str, week_end: str) -> str:
+    """Build output filename: {employee}_{week_start}_{week_end}.ics."""
+    employee_token = _sanitize_employee_for_filename(employee_display_name)
+    return f"{employee_token}_{week_start}_{week_end}.ics"
+
+
+def build_deterministic_uid(employee_hash: str, shift_date: str, shift_start: str) -> str:
+    """Build deterministic UID from employee_hash + date + start time."""
+    raw = f"{employee_hash}{shift_date}{shift_start}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _build_vtimezone(timezone_name: str) -> Timezone:
+    """Build a VTIMEZONE with STANDARD/DAYLIGHT sub-components from ZoneInfo."""
+    tz = ZoneInfo(timezone_name)
+
+    jan = datetime(2026, 1, 15, 12, 0, 0, tzinfo=tz)
+    jul = datetime(2026, 7, 15, 12, 0, 0, tzinfo=tz)
+    std_offset = jan.utcoffset() or timedelta(0)
+    dst_offset = jul.utcoffset() or timedelta(0)
+
+    vtimezone = Timezone()
+    vtimezone.add("tzid", timezone_name)
+    vtimezone.add("x-lic-location", timezone_name)
+
+    standard = TimezoneStandard()
+    standard.add("dtstart", datetime(1970, 11, 1, 2, 0, 0))
+    standard.add("tzoffsetfrom", dst_offset if std_offset != dst_offset else std_offset)
+    standard.add("tzoffsetto", std_offset)
+    standard.add("tzname", jan.tzname() or timezone_name)
+    vtimezone.add_component(standard)
+
+    if std_offset != dst_offset:
+        daylight = TimezoneDaylight()
+        daylight.add("dtstart", datetime(1970, 3, 8, 2, 0, 0))
+        daylight.add("tzoffsetfrom", std_offset)
+        daylight.add("tzoffsetto", dst_offset)
+        daylight.add("tzname", jul.tzname() or timezone_name)
+        vtimezone.add_component(daylight)
+
+    return vtimezone
+
+
+def _build_calendar(timezone_name: str) -> Calendar:
+    calendar = Calendar()
+    calendar.add("prodid", "-//qsr_ics//schedule export//EN")
+    calendar.add("version", "2.0")
+    calendar.add("calscale", "GREGORIAN")
+
+    if timezone_name != "UTC":
+        calendar.add_component(_build_vtimezone(timezone_name))
+
+    return calendar
+
+
+def _to_timezone_aware_datetime(shift_date: str, shift_time: str, timezone_name: str) -> datetime:
+    local_tz = ZoneInfo(timezone_name)
+    local_date = date.fromisoformat(shift_date)
+    local_time = datetime.strptime(shift_time, "%H:%M:%S").time()
+    return datetime.combine(local_date, local_time, tzinfo=local_tz)
+
+
+def export_work_week_to_ics(
+    repo: ScheduleRepository,
+    work_week_id: int,
+    timezone_name: str,
+    output_dir: Path,
+) -> Path:
+    """Export one persisted work week to a single ICS file and return the file path."""
+    export_meta = repo.get_export_work_week(work_week_id)
+    if export_meta is None:
+        raise ValueError(f"Work week id {work_week_id} was not found")
+
+    (
+        employee_display_name,
+        employee_hash,
+        employee_alias,
+        location_code,
+        building_nickname,
+        week_start,
+        week_end,
+        location_alias,
+    ) = export_meta
+    shifts = repo.get_export_shifts_for_work_week(work_week_id)
+
+    summary_label = f"{location_alias} ☕" if location_alias else f"{location_code} ☕"
+
+    calendar = _build_calendar(timezone_name)
+    for shift_date, _day_name, shift_start, shift_end, is_off in shifts:
+        if is_off or shift_start is None or shift_end is None:
+            continue
+
+        event = Event()
+        event_start = _to_timezone_aware_datetime(shift_date, shift_start, timezone_name)
+        event_end = _to_timezone_aware_datetime(shift_date, shift_end, timezone_name)
+        event.add("uid", build_deterministic_uid(employee_hash, shift_date, shift_start))
+        event.add("dtstamp", datetime.now(UTC))
+        event.add("dtstart", event_start)
+        event.add("dtend", event_end)
+        event.add("summary", summary_label)
+        event.add("location", f"{location_code} - {building_nickname}")
+        # iOS-friendly event properties commonly expected by calendar clients.
+        event.add("status", "CONFIRMED")
+        event.add("sequence", 0)
+        event.add("transp", "OPAQUE")
+        calendar.add_component(event)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    file_name_employee = employee_alias if employee_alias else employee_display_name
+    output_file = output_dir / build_export_filename(file_name_employee, week_start, week_end)
+    ical_bytes = calendar.to_ical()
+    # RFC 5545: force canonical CRLF delimiters across platforms/serializers.
+    if ical_bytes:
+        normalized_newlines = ical_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        ical_bytes = normalized_newlines.replace(b"\n", b"\r\n")
+    output_file.write_bytes(ical_bytes)
+    return output_file

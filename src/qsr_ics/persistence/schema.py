@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS employees (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_display_name TEXT NOT NULL,
     employee_hash    TEXT NOT NULL UNIQUE,
+    employee_alias   TEXT,
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -17,7 +18,8 @@ CREATE TABLE IF NOT EXISTS employees (
 CREATE TABLE IF NOT EXISTS locations (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     location_code    TEXT NOT NULL,
-    building_nickname TEXT NOT NULL
+    building_nickname TEXT NOT NULL,
+    alias            TEXT
 );
 
 CREATE TABLE IF NOT EXISTS work_weeks (
@@ -45,6 +47,23 @@ CREATE TABLE IF NOT EXISTS shifts (
 """
 
 
+_MIGRATIONS: list[tuple[str, str, str]] = [
+    ("locations", "alias", "ALTER TABLE locations ADD COLUMN alias TEXT"),
+    ("employees", "employee_alias", "ALTER TABLE employees ADD COLUMN employee_alias TEXT"),
+]
+
+
+def _run_migrations(conn: sqlite3.Connection) -> None:
+    """Apply additive migrations for existing databases (idempotent)."""
+    for table_name, col_name, stmt in _MIGRATIONS:
+        cur = conn.execute(f"PRAGMA table_info({table_name})")  # noqa: S608
+        existing_columns = {row[1] for row in cur.fetchall()}
+        if col_name not in existing_columns:
+            conn.execute(stmt)
+
+    conn.commit()
+
+
 def init_db(db_path: str) -> sqlite3.Connection:
     """Create the database file (and parent dirs) and ensure tables exist.
 
@@ -56,5 +75,6 @@ def init_db(db_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(_SCHEMA_SQL)
+    _run_migrations(conn)
     conn.commit()
     return conn

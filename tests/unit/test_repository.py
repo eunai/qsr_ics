@@ -25,6 +25,23 @@ def test_upsert_employee_updates_name(in_memory_db: sqlite3.Connection) -> None:
     assert rows[0][1] == "Jane Doe"
 
 
+def test_set_and_get_employee_alias_by_hash(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.upsert_employee("Jane D", "a" * 64)
+    assert repo.get_employee_alias_by_hash("a" * 64) is None
+
+    repo.set_employee_alias_by_hash("a" * 64, "jane")
+    assert repo.get_employee_alias_by_hash("a" * 64) == "jane"
+
+    repo.set_employee_alias_by_hash("a" * 64, None)
+    assert repo.get_employee_alias_by_hash("a" * 64) is None
+
+
+def test_get_employee_alias_by_hash_not_found(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    assert repo.get_employee_alias_by_hash("b" * 64) is None
+
+
 def test_upsert_location_creates(in_memory_db: sqlite3.Connection) -> None:
     repo = ScheduleRepository(in_memory_db)
     lid = repo.upsert_location("100", "TestTown")
@@ -90,3 +107,71 @@ def test_get_work_weeks_for_employee(
     weeks = repo.get_work_weeks_for_employee(emp_id)
     assert len(weeks) == 1
     assert weeks[0][3] == 32.0
+
+
+def test_can_offer_export_requires_employee_and_schedule(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    assert repo.can_offer_export() is False
+
+
+def test_export_queries_return_week_and_shift_data(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    ww_id = repo.save_work_week(sample_normalized_schedule)
+
+    assert repo.can_offer_export() is True
+    week = repo.get_export_work_week(ww_id)
+    assert week is not None
+    assert week[0] == "Jane D"
+    assert week[3] == "100"
+    assert week[7] is None  # location alias defaults to None
+
+    shifts = repo.get_export_shifts_for_work_week(ww_id)
+    assert len(shifts) == 7
+
+
+def test_set_location_alias(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    loc_id = repo.upsert_location("333", "Alameda")
+
+    repo.set_location_alias(loc_id, "Work @ Little Tokyo")
+    locations = repo.list_locations()
+    assert len(locations) == 1
+    assert locations[0][3] == "Work @ Little Tokyo"
+
+
+def test_set_location_alias_clear(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    loc_id = repo.upsert_location("333", "Alameda")
+    repo.set_location_alias(loc_id, "Work @ Little Tokyo")
+    repo.set_location_alias(loc_id, None)
+
+    locations = repo.list_locations()
+    assert locations[0][3] is None
+
+
+def test_list_locations(in_memory_db: sqlite3.Connection) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.upsert_location("100", "TestTown")
+    repo.upsert_location("333", "Alameda")
+
+    locations = repo.list_locations()
+    assert len(locations) == 2
+    assert locations[0][1] == "100"
+    assert locations[1][1] == "333"
+
+
+def test_export_work_week_includes_alias(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    ww_id = repo.save_work_week(sample_normalized_schedule)
+
+    locations = repo.list_locations()
+    loc_id = locations[0][0]
+    repo.set_location_alias(loc_id, "Work @ Little Tokyo")
+
+    week = repo.get_export_work_week(ww_id)
+    assert week is not None
+    assert week[7] == "Work @ Little Tokyo"

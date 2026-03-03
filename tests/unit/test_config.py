@@ -38,3 +38,10 @@ def test_get_log_dir_path_creates_dir(tmp_path: Path) -> None:
     path = get_log_dir_path()
     assert path.exists()
     assert path.is_dir()
+
+
+def test_main_module_importable() -> None:
+    """__main__.py imports app from cli."""
+    import qsr_ics.__main__ as main_mod
+
+    assert hasattr(main_mod, "app")

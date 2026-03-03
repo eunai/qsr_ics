@@ -1,12 +1,22 @@
 """Tests for CLI entrypoint."""
 
+import typing
 from pathlib import Path
 
+import typer
 from typer.testing import CliRunner
 
 from qsr_ics.cli import app
+from qsr_ics.persistence import ScheduleRepository, init_db
 
 runner = CliRunner()
+
+
+def test_sanitize_path_token() -> None:
+    from qsr_ics.cli import _sanitize_path_token
+
+    assert _sanitize_path_token(" Francisco S. ") == "Francisco_S"
+    assert _sanitize_path_token("...") == "employee"
 
 
 def test_cli_help() -> None:
@@ -44,6 +54,233 @@ def test_cli_run_with_eml_wrong_extension(tmp_path: Path) -> None:
 def test_cli_run_with_valid_eml() -> None:
     """Running with --eml on a valid fixture EML exits 0 and confirms save."""
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)])
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
     assert result.exit_code == 0
     assert "saved" in result.output.lower() or "Schedule" in result.output
+
+
+def test_cli_run_with_multiple_eml_files_sequentially(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Running with --eml <first> <second> processes both files in order."""
+    first_eml = tmp_path / "first.eml"
+    second_eml = tmp_path / "second.eml"
+    first_eml.write_text("", encoding="utf-8")
+    second_eml.write_text("", encoding="utf-8")
+    calls: list[Path] = []
+
+    def _fake_pipeline(path: Path) -> None:
+        calls.append(path)
+
+    monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
+
+    result = runner.invoke(app, ["--eml", str(first_eml), str(second_eml)])
+    assert result.exit_code == 0
+    assert calls == [first_eml, second_eml]
+
+
+def test_cli_run_with_multiple_eml_files_fails_fast(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Running with multiple --eml paths stops on first failure."""
+    first_eml = tmp_path / "first.eml"
+    second_eml = tmp_path / "second.eml"
+    first_eml.write_text("", encoding="utf-8")
+    second_eml.write_text("", encoding="utf-8")
+    calls: list[Path] = []
+
+    def _fake_pipeline(path: Path) -> None:
+        calls.append(path)
+        if path == first_eml:
+            raise typer.Exit(1)
+
+    monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
+
+    result = runner.invoke(app, ["--eml", str(first_eml), str(second_eml)])
+    assert result.exit_code == 1
+    assert calls == [first_eml]
+
+
+def test_cli_runs_startup_retention_cleanup(monkeypatch: typing.Any) -> None:
+    """CLI startup runs schedule and log retention cleanup."""
+    calls = {"schedule": 0, "logs": 0}
+
+    def _schedule(*_args: object, **_kwargs: object) -> int:
+        calls["schedule"] += 1
+        return 0
+
+    def _logs(*_args: object, **_kwargs: object) -> int:
+        calls["logs"] += 1
+        return 0
+
+    monkeypatch.setattr("qsr_ics.cli.clean_schedule_retention", _schedule)  # type: ignore[attr-defined]
+    monkeypatch.setattr("qsr_ics.cli.clean_log_retention", _logs)  # type: ignore[attr-defined]
+
+    result = runner.invoke(app, [])
+    assert result.exit_code == 0
+    assert calls["schedule"] >= 1
+    assert calls["logs"] >= 1
+
+
+def _cli_db_path() -> str:
+    """Return the actual DB path the CLI will use (module-level config)."""
+    from qsr_ics.config import get_database_path
+
+    return str(get_database_path())
+
+
+def _ensure_location(code: str, building: str) -> int:
+    """Insert a location into the CLI's actual database; return its id."""
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    loc_id = repo.upsert_location(code, building)
+    conn.commit()
+    conn.close()
+    return loc_id
+
+
+def _set_location_alias(location_id: int, alias: str | None) -> None:
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    repo.set_location_alias(location_id, alias)
+    conn.commit()
+    conn.close()
+
+
+def test_cli_alias_list_runs() -> None:
+    """alias list exits 0."""
+    result = runner.invoke(app, ["alias", "list"])
+    assert result.exit_code == 0
+
+
+def test_cli_alias_list_shows_locations() -> None:
+    """alias list displays locations from the database."""
+    _ensure_location("333", "Alameda")
+
+    result = runner.invoke(app, ["alias", "list"])
+    assert result.exit_code == 0
+    assert "333" in result.output
+    assert "Alameda" in result.output
+
+
+def test_cli_alias_set_updates_alias() -> None:
+    """alias set interactively sets a location alias."""
+    loc_id = _ensure_location("333", "Alameda")
+
+    result = runner.invoke(app, ["alias", "set"], input=f"{loc_id}\nWork @ Little Tokyo\n")
+    assert result.exit_code == 0
+    assert "alias set" in result.output.lower()
+
+    conn = init_db(_cli_db_path())
+    repo = ScheduleRepository(conn)
+    locations = repo.list_locations()
+    conn.close()
+    alias_found = any(loc[3] == "Work @ Little Tokyo" for loc in locations)
+    assert alias_found
+
+
+def test_cli_alias_set_invalid_id() -> None:
+    """alias set with invalid location ID shows error."""
+    _ensure_location("333", "Alameda")
+
+    result = runner.invoke(app, ["alias", "set"], input="999\n")
+    assert result.exit_code == 1
+    assert "not found" in result.output.lower()
+
+
+def test_cli_alias_set_clear() -> None:
+    """alias set with empty input clears the alias."""
+    loc_id = _ensure_location("333", "Alameda")
+
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    repo.set_location_alias(loc_id, "Old Alias")
+    conn.commit()
+    conn.close()
+
+    result = runner.invoke(app, ["alias", "set"], input=f"{loc_id}\n\n")
+    assert result.exit_code == 0
+    assert "cleared" in result.output.lower()
+
+
+def test_cli_eml_wizard_offers_alias_prompt() -> None:
+    """--eml wizard asks to set alias when location has none."""
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    for loc in repo.list_locations():
+        repo.set_location_alias(loc[0], None)
+    conn.commit()
+    conn.close()
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="y\nMy Coffee Shop\nn\n")
+    assert result.exit_code == 0
+    assert "alias" in result.output.lower()
+    assert "My Coffee Shop" in result.output
+
+
+def test_cli_eml_wizard_skips_alias_when_set() -> None:
+    """--eml wizard does not ask about alias when one already exists."""
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\n")
+    assert result.exit_code == 0
+    assert "set an alias" not in result.output.lower()
+
+
+def test_cli_eml_wizard_decline_alias() -> None:
+    """--eml wizard respects declining alias prompt."""
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    for loc in repo.list_locations():
+        repo.set_location_alias(loc[0], None)
+    conn.commit()
+    conn.close()
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    assert result.exit_code == 0
+    assert "set an alias for" in result.output.lower()
+    assert "alias set:" not in result.output.lower()
+
+
+def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """When exporting from --eml, default dir is .../export/ (filename has employee prefix)."""
+    loc_id = _ensure_location("100", "TestTown")
+    _set_location_alias(loc_id, "Work @ Little Tokyo")
+
+    captured: dict[str, Path] = {}
+
+    def _fake_export(
+        repo: ScheduleRepository, work_week_id: int, timezone_name: str, output_dir: Path
+    ) -> Path:
+        captured["output_dir"] = output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+        fake_output = output_dir / "dummy.ics"
+        fake_output.write_text("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", encoding="utf-8")
+        return fake_output
+
+    monkeypatch.setattr("qsr_ics.cli.export_work_week_to_ics", _fake_export)
+
+    schedule_root = tmp_path / "qsr_schedules"
+    eml_dir = schedule_root / "francis"
+    eml_dir.mkdir(parents=True, exist_ok=True)
+    fixture_eml = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    eml_path = eml_dir / fixture_eml.name
+    eml_path.write_text(fixture_eml.read_text(encoding="utf-8"), encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        ["--eml", str(eml_path)],
+        input="y\n\n\n",
+    )
+    assert result.exit_code == 0
+    assert "output_dir" in captured
+    expected = schedule_root / "export"
+    assert captured["output_dir"] == expected

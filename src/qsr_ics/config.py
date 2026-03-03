@@ -1,14 +1,40 @@
 """Load and expose configuration from environment (.env)."""
 
+import logging
 import os
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
+_cfg_logger = logging.getLogger("qsr_ics.config")
+
+
+def _default_timezone() -> str:
+    """Return system local timezone key when available.
+
+    On Windows the stdlib tzinfo often lacks an IANA ``key`` attribute,
+    so we fall back to UTC and warn the user to set TIMEZONE in ``.env``.
+    """
+    try:
+        local_tz = datetime.now().astimezone().tzinfo
+        key = getattr(local_tz, "key", None)
+        if isinstance(key, str) and key:
+            return key
+    except Exception:  # noqa: BLE001
+        pass
+
+    _cfg_logger.warning(
+        "Could not detect system IANA timezone; defaulting to UTC. "
+        "Set TIMEZONE in .env for correct ICS export times."
+    )
+    return "UTC"
+
+
 # Required variables (with defaults where allowed by spec)
-TIMEZONE: str = os.getenv("TIMEZONE", "America/Los_Angeles")
+TIMEZONE: str = os.getenv("TIMEZONE") or _default_timezone()
 DATABASE_PATH: str = os.getenv("DATABASE_PATH", "./data/qsr_ics.db")
 LOG_DIR: str = os.getenv("LOG_DIR", "./logs")
 RETENTION_DAYS_SCHEDULE: int = int(os.getenv("RETENTION_DAYS_SCHEDULE", "90"))
