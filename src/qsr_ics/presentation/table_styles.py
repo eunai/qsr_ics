@@ -10,12 +10,12 @@ from __future__ import annotations
 SHIFT_TYPE_OFF = "off"
 SHIFT_TYPE_WORK = "work"
 
-# Pastel row styles: background (on ...) with readable foreground.
+# Pastel text styles (foreground only; no background fills).
 # OFF: green-based pastel to convey rest/freedom; WORK: soft blue-neutral.
 # Low saturation, high brightness to avoid neon and reduce visual strain.
 SHIFT_ROW_STYLES: dict[str, str] = {
-    SHIFT_TYPE_OFF: "dim on rgb(200,230,200)",   # pastel green
-    SHIFT_TYPE_WORK: "on rgb(220,230,240)",     # pastel blue-grey
+    SHIFT_TYPE_OFF: "bold rgb(96,152,112)",  # pastel green text
+    SHIFT_TYPE_WORK: "rgb(102,128,176)",     # pastel blue-grey text
 }
 
 

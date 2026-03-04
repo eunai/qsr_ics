@@ -29,7 +29,7 @@ def display_schedule(console: Console, schedule: NormalizedSchedule) -> None:
         row_style = get_shift_row_style(shift.is_off, shift.role_code)
         if shift.is_off:
             table.add_row(
-                shift.day_name, str(shift.shift_date), "[dim]OFF[/dim]", "", "",
+                shift.day_name, str(shift.shift_date), "OFF", "", "",
                 style=row_style,
             )
         else:
@@ -118,7 +118,7 @@ def display_shifts_from_db(
     for _id, s_date, day, r_code, r_name, s_start, s_end, is_off in shifts:
         row_style = get_shift_row_style(bool(is_off), r_code or "")
         if is_off:
-            table.add_row(day, s_date, "[dim]OFF[/dim]", "", "", style=row_style)
+            table.add_row(day, s_date, "OFF", "", "", style=row_style)
         else:
             role = f"{r_code} {r_name}" if r_code else r_name
             table.add_row(day, s_date, role, s_start or "", s_end or "", style=row_style)
