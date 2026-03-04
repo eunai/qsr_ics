@@ -65,6 +65,17 @@ class ScheduleRepository:
         )
         self._conn.commit()
 
+    def set_location_full_address(
+        self, location_code: str, building_nickname: str, full_address: str | None
+    ) -> None:
+        """Set or clear the full address for a location (keyed by code and building nickname)."""
+        self._conn.execute(
+            "UPDATE locations SET full_address = ? WHERE location_code = ? "
+            "AND building_nickname = ?",
+            (full_address, location_code, building_nickname),
+        )
+        self._conn.commit()
+
     def get_employee_alias_by_hash(self, employee_hash: str) -> str | None:
         """Return employee alias for a hash, or None if unset/not found."""
         cur = self._conn.execute(
@@ -189,17 +200,17 @@ class ScheduleRepository:
 
     def get_export_work_week(
         self, work_week_id: int
-    ) -> tuple[str, str, str | None, str, str, str, str, str | None] | None:
+    ) -> tuple[str, str, str | None, str, str, str, str, str | None, str | None] | None:
         """Return export metadata for one work week.
 
         Returns:
             (employee_display_name, employee_hash, employee_alias, location_code,
-             building_nickname, week_start, week_end, location_alias)
+             building_nickname, week_start, week_end, location_alias, full_address)
         """
         cur = self._conn.execute(
             """SELECT e.employee_display_name, e.employee_hash, e.employee_alias,
                       l.location_code, l.building_nickname,
-                      ww.week_start, ww.week_end, l.alias
+                      ww.week_start, ww.week_end, l.alias, l.full_address
                FROM work_weeks ww
                JOIN employees e ON e.id = ww.employee_id
                JOIN locations l ON l.id = ww.location_id

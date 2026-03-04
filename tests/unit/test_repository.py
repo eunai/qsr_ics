@@ -126,6 +126,7 @@ def test_export_queries_return_week_and_shift_data(
     assert week[0] == "Jane D"
     assert week[3] == "100"
     assert week[7] is None  # location alias defaults to None
+    assert week[8] is None  # full_address defaults to None
 
     shifts = repo.get_export_shifts_for_work_week(ww_id)
     assert len(shifts) == 7
@@ -175,3 +176,45 @@ def test_export_work_week_includes_alias(
     week = repo.get_export_work_week(ww_id)
     assert week is not None
     assert week[7] == "Work @ Little Tokyo"
+    assert week[8] is None
+
+
+def test_set_location_full_address(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.upsert_location("333", "Alameda")
+    repo.set_location_full_address("333", "Alameda", "123 Main St\nLos Angeles, CA 90001")
+
+    week_meta = repo.get_export_work_week(
+        repo.save_work_week(
+            NormalizedSchedule(
+                employee_display_name="Jane D",
+                employee_hash="a" * 64,
+                location_code="333",
+                building_nickname="Alameda",
+                week_start=sample_normalized_schedule.week_start,
+                week_end=sample_normalized_schedule.week_end,
+                total_hours=32.0,
+                shifts=sample_normalized_schedule.shifts,
+            )
+        )
+    )
+    assert week_meta is not None
+    assert week_meta[8] == "123 Main St\nLos Angeles, CA 90001"
+
+
+def test_get_export_work_week_returns_full_address(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    ww_id = repo.save_work_week(sample_normalized_schedule)
+    repo.set_location_full_address(
+        sample_normalized_schedule.location_code,
+        sample_normalized_schedule.building_nickname,
+        "The Coffee Bean\n333 S Alameda St\nLos Angeles, CA 90013",
+    )
+
+    week = repo.get_export_work_week(ww_id)
+    assert week is not None
+    assert week[8] == "The Coffee Bean\n333 S Alameda St\nLos Angeles, CA 90013"

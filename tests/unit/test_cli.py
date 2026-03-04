@@ -54,7 +54,8 @@ def test_cli_run_with_eml_wrong_extension(tmp_path: Path) -> None:
 def test_cli_run_with_valid_eml() -> None:
     """Running with --eml on a valid fixture EML exits 0 and confirms save."""
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    # Location enrichment (n), alias (n), export (n)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n")
     assert result.exit_code == 0
     assert "saved" in result.output.lower() or "Schedule" in result.output
 
@@ -208,6 +209,8 @@ def test_cli_alias_set_clear() -> None:
 
 def test_cli_eml_wizard_offers_alias_prompt() -> None:
     """--eml wizard asks to set alias when location has none."""
+    _ensure_location("100", "TestTown")
+    _clear_location_full_address("100", "TestTown")
     db_path = _cli_db_path()
     conn = init_db(db_path)
     repo = ScheduleRepository(conn)
@@ -217,7 +220,8 @@ def test_cli_eml_wizard_offers_alias_prompt() -> None:
     conn.close()
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="y\nMy Coffee Shop\nn\n")
+    # Location enrichment (n), then alias (y), My Coffee Shop, export (n)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\ny\nMy Coffee Shop\nn\n")
     assert result.exit_code == 0
     assert "alias" in result.output.lower()
     assert "My Coffee Shop" in result.output
@@ -225,8 +229,12 @@ def test_cli_eml_wizard_offers_alias_prompt() -> None:
 
 def test_cli_eml_wizard_skips_alias_when_set() -> None:
     """--eml wizard does not ask about alias when one already exists."""
+    loc_id = _ensure_location("100", "TestTown")
+    _set_location_alias(loc_id, "Work")
+    _clear_location_full_address("100", "TestTown")
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\n")
+    # Location enrichment (n), export (n) — alias already set so no alias prompt
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
     assert result.exit_code == 0
     assert "set an alias" not in result.output.lower()
 
@@ -242,10 +250,70 @@ def test_cli_eml_wizard_decline_alias() -> None:
     conn.close()
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    # Location (n), alias (n), export (n)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n")
     assert result.exit_code == 0
     assert "set an alias for" in result.output.lower()
     assert "alias set:" not in result.output.lower()
+
+
+def test_cli_location_enrichment_quit_exits_without_export() -> None:
+    """When user answers q to location enrichment, program exits without offering export."""
+    _ensure_location("100", "TestTown")
+    _clear_location_full_address("100", "TestTown")
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="q\n")
+    assert result.exit_code == 0
+    assert "Location detected" in result.output
+    assert "ICS exported" not in result.output
+
+
+def test_cli_location_enrichment_saves_full_address(
+    monkeypatch: typing.Any,
+) -> None:
+    """When user answers Y and enters multiline address, it is saved (covers Y branch)."""
+    _ensure_location("100", "TestTown")
+    _clear_location_full_address("100", "TestTown")
+
+    lines_from_stdin = ["The Coffee Bean", "333 S Alameda St", ""]
+    input_iter = iter(lines_from_stdin)
+
+    def _fake_input(prompt: str = "") -> str:
+        return next(input_iter, "")
+
+    monkeypatch.setattr("builtins.input", _fake_input)
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    # y = add address (lines from _fake_input), then n (alias), n (export)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="y\nn\nn\n")
+    assert result.exit_code == 0
+    assert "Full address saved" in result.output
+
+
+def test_cli_location_enrichment_skipped_when_full_address_stored() -> None:
+    """When location already has full_address, no enrichment prompt is shown."""
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    # Sample schedule uses 100 / TestTown
+    repo.upsert_location("100", "TestTown")
+    repo.set_location_full_address("100", "TestTown", "123 Main St\nCity, ST 12345")
+    conn.commit()
+    conn.close()
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    assert result.exit_code == 0
+    assert "Would you like to add full address details" not in result.output
+
+
+def _clear_location_full_address(location_code: str, building_nickname: str) -> None:
+    """Clear full_address for a location so the enrichment prompt is shown."""
+    db_path = _cli_db_path()
+    conn = init_db(db_path)
+    repo = ScheduleRepository(conn)
+    repo.set_location_full_address(location_code, building_nickname, None)
+    conn.close()
 
 
 def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
@@ -254,6 +322,7 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     """When exporting from --eml, default dir is .../export/ (filename has employee prefix)."""
     loc_id = _ensure_location("100", "TestTown")
     _set_location_alias(loc_id, "Work @ Little Tokyo")
+    _clear_location_full_address("100", "TestTown")  # ensure location prompt appears
 
     captured: dict[str, Path] = {}
 
@@ -275,10 +344,11 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     eml_path = eml_dir / fixture_eml.name
     eml_path.write_text(fixture_eml.read_text(encoding="utf-8"), encoding="utf-8")
 
+    # Location (n); alias already set so skipped; export (y), employee alias (n), output dir (Enter)
     result = runner.invoke(
         app,
         ["--eml", str(eml_path)],
-        input="y\n\n\n",
+        input="n\ny\nn\n\n",
     )
     assert result.exit_code == 0
     assert "output_dir" in captured

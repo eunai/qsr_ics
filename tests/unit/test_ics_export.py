@@ -128,6 +128,46 @@ def test_export_uses_employee_alias_in_filename(
     assert output.name == "francis_2026-02-16_2026-02-22.ics"
 
 
+def test_export_uses_full_address_when_set(
+    in_memory_db: sqlite3.Connection,
+    sample_normalized_schedule: NormalizedSchedule,
+    tmp_path: Path,
+) -> None:
+    """When full_address is set on the location, ICS LOCATION uses it."""
+    ww_id = _save_schedule(in_memory_db, sample_normalized_schedule)
+    repo = ScheduleRepository(in_memory_db)
+    repo.set_location_full_address(
+        sample_normalized_schedule.location_code,
+        sample_normalized_schedule.building_nickname,
+        "The Coffee Bean & Tea Leaf\n333 S Alameda St, Unit 108\nLos Angeles, CA 90013",
+    )
+
+    output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
+    calendar = Calendar.from_ical(output.read_bytes())
+    events = [c for c in calendar.walk() if c.name == "VEVENT"]
+    assert len(events) > 0
+    location = str(events[0].get("location"))
+    assert "The Coffee Bean" in location
+    assert "333 S Alameda" in location
+    assert "90013" in location
+
+
+def test_export_falls_back_to_partial_location_when_no_full_address(
+    in_memory_db: sqlite3.Connection,
+    sample_normalized_schedule: NormalizedSchedule,
+    tmp_path: Path,
+) -> None:
+    """When full_address is not set, ICS LOCATION is {location_code} - {building_nickname}."""
+    ww_id = _save_schedule(in_memory_db, sample_normalized_schedule)
+    repo = ScheduleRepository(in_memory_db)
+
+    output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
+    calendar = Calendar.from_ical(output.read_bytes())
+    events = [c for c in calendar.walk() if c.name == "VEVENT"]
+    assert len(events) > 0
+    assert str(events[0].get("location")) == "100 - TestTown"
+
+
 def test_export_falls_back_to_location_code_when_no_alias(
     in_memory_db: sqlite3.Connection,
     sample_normalized_schedule: NormalizedSchedule,

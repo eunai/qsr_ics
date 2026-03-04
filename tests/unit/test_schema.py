@@ -43,3 +43,10 @@ def test_init_db_idempotent(tmp_path: Path) -> None:
 def test_init_db_foreign_keys_enabled(in_memory_db: sqlite3.Connection) -> None:
     cur = in_memory_db.execute("PRAGMA foreign_keys")
     assert cur.fetchone()[0] == 1
+
+
+def test_locations_table_has_full_address_column(in_memory_db: sqlite3.Connection) -> None:
+    """Migration adds full_address to locations (location enrichment)."""
+    cur = in_memory_db.execute("PRAGMA table_info(locations)")
+    columns = {row[1] for row in cur.fetchall()}
+    assert "full_address" in columns

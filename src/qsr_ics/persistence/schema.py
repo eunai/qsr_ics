@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS shifts (
 _MIGRATIONS: list[tuple[str, str, str]] = [
     ("locations", "alias", "ALTER TABLE locations ADD COLUMN alias TEXT"),
     ("employees", "employee_alias", "ALTER TABLE employees ADD COLUMN employee_alias TEXT"),
+    ("locations", "full_address", "ALTER TABLE locations ADD COLUMN full_address TEXT"),
 ]
 
 

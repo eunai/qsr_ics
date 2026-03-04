@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import sys
 import typing
 from pathlib import Path
 
 import typer
-from typer.core import TyperGroup
 from rich.console import Console
+from rich.table import Table
+from typer.core import TyperGroup
 
 from qsr_ics.config import (
     RETENTION_DAYS_LOGS,
@@ -31,8 +31,6 @@ from qsr_ics.presentation import (
 )
 from qsr_ics.retention import clean_log_retention, clean_schedule_retention
 from qsr_ics.validation import ValidationError, validate_schedule
-
-from rich.table import Table
 
 _MULTI_EML_SEPARATOR = "\0"
 
@@ -118,13 +116,71 @@ def _run_startup_retention_cleanup() -> None:
         )
 
 
+def _maybe_enrich_location(repo: ScheduleRepository, work_week_id: int) -> bool:
+    """Prompt to add full address when none is stored. Returns False if user chose q (quit)."""
+    meta = repo.get_export_work_week(work_week_id)
+    if meta is None:
+        return True
+
+    (
+        _name,
+        _hash,
+        _employee_alias,
+        location_code,
+        building_nickname,
+        _ws,
+        _we,
+        _alias,
+        full_address,
+    ) = meta
+    if full_address and full_address.strip():
+        return True
+
+    partial = f"{location_code} - {building_nickname}"
+    choice = typer.prompt(
+        f"Location detected: {partial}\nWould you like to add full address details? (Y/n/q)",
+        default="n",
+    ).strip().lower()
+    if choice == "q":
+        return False
+    if choice != "y":
+        return True
+
+    console.print(
+        "Line 1: Venue (optional). Then address lines. Empty line to finish."
+    )
+    lines: list[str] = []
+    while True:
+        try:
+            line = input().strip()
+        except EOFError:
+            break
+        if not line:
+            break
+        lines.append(line)
+    if lines:
+        repo.set_location_full_address(location_code, building_nickname, "\n".join(lines))
+        console.print("[green]Full address saved.[/green]")
+    return True
+
+
 def _maybe_offer_alias(repo: ScheduleRepository, work_week_id: int) -> None:
     """Prompt to set a location alias when one isn't configured yet."""
     meta = repo.get_export_work_week(work_week_id)
     if meta is None:
         return
 
-    _name, _hash, _employee_alias, location_code, building_nickname, _ws, _we, alias = meta
+    (
+        _name,
+        _hash,
+        _employee_alias,
+        location_code,
+        building_nickname,
+        _ws,
+        _we,
+        alias,
+        _full_address,
+    ) = meta
     if alias:
         return
 
@@ -140,7 +196,11 @@ def _maybe_offer_alias(repo: ScheduleRepository, work_week_id: int) -> None:
 
     locations = repo.list_locations()
     loc = next(
-        (l for l in locations if l[1] == location_code and l[2] == building_nickname),
+        (
+            row
+            for row in locations
+            if row[1] == location_code and row[2] == building_nickname
+        ),
         None,
     )
     if loc is not None:
@@ -172,6 +232,7 @@ def _maybe_offer_export(
         _week_start,
         _week_end,
         _location_alias,
+        _full_address,
     ) = export_meta
 
     if not employee_alias:
@@ -257,6 +318,9 @@ def _run_eml_pipeline(eml_path: Path) -> None:
 
     display_schedule(console, validated)
     console.print("[green]Schedule saved successfully.[/green]")
+    if not _maybe_enrich_location(repo, ww_id):
+        conn.close()
+        raise typer.Exit(0)
     _maybe_offer_alias(repo, ww_id)
     _maybe_offer_export(repo, ww_id, eml_path=eml_path)
     conn.close()
@@ -297,6 +361,9 @@ def _run_interactive() -> None:
     week_label = f"{week_row[1]} to {week_row[2]}" if week_row else ""
 
     display_shifts_from_db(console, shifts, emp_name, week_label)
+    if not _maybe_enrich_location(repo, ww_id):
+        conn.close()
+        return
     _maybe_offer_export(repo, ww_id)
     conn.close()
 

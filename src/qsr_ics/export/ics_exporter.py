@@ -27,7 +27,7 @@ def build_export_filename(employee_display_name: str, week_start: str, week_end:
 
 def build_deterministic_uid(employee_hash: str, shift_date: str, shift_start: str) -> str:
     """Build deterministic UID from employee_hash + date + start time."""
-    raw = f"{employee_hash}{shift_date}{shift_start}".encode("utf-8")
+    raw = f"{employee_hash}{shift_date}{shift_start}".encode()
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -101,10 +101,16 @@ def export_work_week_to_ics(
         week_start,
         week_end,
         location_alias,
+        full_address,
     ) = export_meta
     shifts = repo.get_export_shifts_for_work_week(work_week_id)
 
     summary_label = f"{location_alias} ☕" if location_alias else f"{location_code} ☕"
+    location_value = (
+        full_address.strip()
+        if full_address and full_address.strip()
+        else f"{location_code} - {building_nickname}"
+    )
 
     calendar = _build_calendar(timezone_name)
     for shift_date, _day_name, shift_start, shift_end, is_off in shifts:
@@ -119,7 +125,7 @@ def export_work_week_to_ics(
         event.add("dtstart", event_start)
         event.add("dtend", event_end)
         event.add("summary", summary_label)
-        event.add("location", f"{location_code} - {building_nickname}")
+        event.add("location", location_value)
         # iOS-friendly event properties commonly expected by calendar clients.
         event.add("status", "CONFIRMED")
         event.add("sequence", 0)
