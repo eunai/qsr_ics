@@ -7,6 +7,7 @@ from rich.prompt import IntPrompt
 from rich.table import Table
 
 from qsr_ics.models import NormalizedSchedule
+from qsr_ics.presentation.table_styles import get_shift_row_style
 
 
 def display_schedule(console: Console, schedule: NormalizedSchedule) -> None:
@@ -25,13 +26,17 @@ def display_schedule(console: Console, schedule: NormalizedSchedule) -> None:
     table.add_column("End")
 
     for shift in schedule.shifts:
+        row_style = get_shift_row_style(shift.is_off, shift.role_code)
         if shift.is_off:
-            table.add_row(shift.day_name, str(shift.shift_date), "[dim]OFF[/dim]", "", "")
+            table.add_row(
+                shift.day_name, str(shift.shift_date), "[dim]OFF[/dim]", "", "",
+                style=row_style,
+            )
         else:
             role = f"{shift.role_code} {shift.role_name}" if shift.role_code else shift.role_name
             start = shift.shift_start.strftime("%I:%M %p") if shift.shift_start else ""
             end = shift.shift_end.strftime("%I:%M %p") if shift.shift_end else ""
-            table.add_row(shift.day_name, str(shift.shift_date), role, start, end)
+            table.add_row(shift.day_name, str(shift.shift_date), role, start, end, style=row_style)
 
     console.print(table)
 
@@ -111,10 +116,11 @@ def display_shifts_from_db(
     table.add_column("End")
 
     for _id, s_date, day, r_code, r_name, s_start, s_end, is_off in shifts:
+        row_style = get_shift_row_style(bool(is_off), r_code or "")
         if is_off:
-            table.add_row(day, s_date, "[dim]OFF[/dim]", "", "")
+            table.add_row(day, s_date, "[dim]OFF[/dim]", "", "", style=row_style)
         else:
             role = f"{r_code} {r_name}" if r_code else r_name
-            table.add_row(day, s_date, role, s_start or "", s_end or "")
+            table.add_row(day, s_date, role, s_start or "", s_end or "", style=row_style)
 
     console.print(table)

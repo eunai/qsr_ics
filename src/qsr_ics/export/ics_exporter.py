@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -10,6 +11,29 @@ from zoneinfo import ZoneInfo
 from icalendar import Calendar, Event, Timezone, TimezoneDaylight, TimezoneStandard
 
 from qsr_ics.persistence import ScheduleRepository
+
+
+def _sanitize_summary(text: str) -> str:
+    """Sanitize event summary for RFC 5545: strip and remove control characters.
+
+    No suffix/prefix is appended. Ensures safe, printable content for SUMMARY.
+    """
+    s = text.strip()
+    # Remove ASCII control characters (0x00-0x1F except tab 0x09).
+    s = re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", s)
+    # Collapse internal runs of whitespace to a single space.
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def _build_event_summary(location_alias: str | None, location_code: str) -> str:
+    """Build the SUMMARY value for a VEVENT from location alias or code only.
+
+    Returns alias when set and non-empty after sanitization, else location_code.
+    No emoji or other characters are appended.
+    """
+    raw = (location_alias or "").strip() or (location_code or "").strip()
+    return _sanitize_summary(raw)
 
 
 def _sanitize_employee_for_filename(employee_display_name: str) -> str:
@@ -105,7 +129,7 @@ def export_work_week_to_ics(
     ) = export_meta
     shifts = repo.get_export_shifts_for_work_week(work_week_id)
 
-    summary_label = f"{location_alias} ☕" if location_alias else f"{location_code} ☕"
+    summary_label = _build_event_summary(location_alias, location_code)
     location_value = (
         full_address.strip()
         if full_address and full_address.strip()

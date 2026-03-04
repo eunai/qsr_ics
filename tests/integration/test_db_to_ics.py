@@ -31,7 +31,7 @@ def test_db_to_ics(sample_eml_path: Path, in_memory_db: sqlite3.Connection, tmp_
 
     first = events[0]
     assert str(first.get("uid"))
-    assert str(first.get("summary")) == "100 ☕"
+    assert str(first.get("summary")) == "100"
 
 
 def test_db_to_ics_with_alias(
@@ -51,5 +51,5 @@ def test_db_to_ics_with_alias(
     calendar = Calendar.from_ical(output.read_bytes())
     events = [component for component in calendar.walk() if component.name == "VEVENT"]
     assert len(events) == 4
-    assert str(events[0].get("summary")) == "Work @ Little Tokyo ☕"
+    assert str(events[0].get("summary")) == "Work @ Little Tokyo"
     assert str(events[0].get("location")) == "100 - TestTown"

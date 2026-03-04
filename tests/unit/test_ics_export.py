@@ -49,7 +49,7 @@ def test_export_work_week_to_ics_structure_and_timezone(
     assert len(events) == 4  # 7 shifts total, 3 OFF excluded
 
     first = events[0]
-    assert str(first.get("summary")) == "100 ☕"
+    assert str(first.get("summary")) == "100"
     assert str(first.get("location")) == "100 - TestTown"
     assert first.get("description") is None
 
@@ -112,7 +112,7 @@ def test_export_uses_alias_in_summary(
     calendar = Calendar.from_ical(output.read_bytes())
     events = [c for c in calendar.walk() if c.name == "VEVENT"]
     assert len(events) > 0
-    assert str(events[0].get("summary")) == "Work @ Little Tokyo ☕"
+    assert str(events[0].get("summary")) == "Work @ Little Tokyo"
 
 
 def test_export_uses_employee_alias_in_filename(
@@ -180,7 +180,7 @@ def test_export_falls_back_to_location_code_when_no_alias(
     calendar = Calendar.from_ical(output.read_bytes())
     events = [c for c in calendar.walk() if c.name == "VEVENT"]
     assert len(events) > 0
-    assert str(events[0].get("summary")) == "100 ☕"
+    assert str(events[0].get("summary")) == "100"
 
 
 def test_export_ics_has_crlf_and_no_method(
@@ -220,3 +220,21 @@ def test_export_ics_has_ios_friendly_event_properties(
     assert int(event.get("sequence")) == 0
     assert str(event.get("transp")) == "OPAQUE"
     assert str(event.get("summary")).strip() != ""
+
+
+def test_export_summary_never_contains_emoji_or_auto_appended_suffix(
+    in_memory_db: sqlite3.Connection,
+    sample_normalized_schedule: NormalizedSchedule,
+    tmp_path: Path,
+) -> None:
+    """SUMMARY is built from alias/code only; no emoji or other characters are appended."""
+    ww_id = _save_schedule(in_memory_db, sample_normalized_schedule)
+    repo = ScheduleRepository(in_memory_db)
+    output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
+
+    calendar = Calendar.from_ical(output.read_bytes())
+    events = [c for c in calendar.walk() if c.name == "VEVENT"]
+    for event in events:
+        summary = str(event.get("summary"))
+        assert "☕" not in summary, f"SUMMARY must not contain emoji: {summary!r}"
+        assert summary.strip() == summary, f"SUMMARY must be trimmed: {summary!r}"
