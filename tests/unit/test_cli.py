@@ -54,8 +54,8 @@ def test_cli_run_with_eml_wrong_extension(tmp_path: Path) -> None:
 def test_cli_run_with_valid_eml() -> None:
     """Running with --eml on a valid fixture EML exits 0 and confirms save."""
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    # Location enrichment (n), alias (n), export (n)
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n")
+    # Location (n), alias (n), export (n), output dir (default Enter)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n\n")
     assert result.exit_code == 0
     assert "saved" in result.output.lower() or "Schedule" in result.output
 
@@ -70,7 +70,7 @@ def test_cli_run_with_multiple_eml_files_sequentially(
     second_eml.write_text("", encoding="utf-8")
     calls: list[Path] = []
 
-    def _fake_pipeline(path: Path) -> None:
+    def _fake_pipeline(path: Path, batch: typing.Any) -> None:
         calls.append(path)
 
     monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
@@ -80,17 +80,17 @@ def test_cli_run_with_multiple_eml_files_sequentially(
     assert calls == [first_eml, second_eml]
 
 
-def test_cli_run_with_multiple_eml_files_fails_fast(
+def test_cli_run_with_multiple_eml_files_isolates_failures(
     monkeypatch: typing.Any, tmp_path: Path
 ) -> None:
-    """Running with multiple --eml paths stops on first failure."""
+    """Running with multiple --eml paths continues even when one fails."""
     first_eml = tmp_path / "first.eml"
     second_eml = tmp_path / "second.eml"
     first_eml.write_text("", encoding="utf-8")
     second_eml.write_text("", encoding="utf-8")
     calls: list[Path] = []
 
-    def _fake_pipeline(path: Path) -> None:
+    def _fake_pipeline(path: Path, batch: typing.Any) -> None:
         calls.append(path)
         if path == first_eml:
             raise typer.Exit(1)
@@ -99,7 +99,57 @@ def test_cli_run_with_multiple_eml_files_fails_fast(
 
     result = runner.invoke(app, ["--eml", str(first_eml), str(second_eml)])
     assert result.exit_code == 1
-    assert calls == [first_eml]
+    assert calls == [first_eml, second_eml]
+
+
+def test_cli_run_with_eml_directory_scans_sorted_files(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Directory input discovers .eml files, ignores non-.eml, and sorts."""
+    eml_dir = tmp_path / "inbox"
+    eml_dir.mkdir(parents=True, exist_ok=True)
+    first_eml = eml_dir / "b_schedule.eml"
+    second_eml = eml_dir / "A_schedule.eml"
+    ignore_txt = eml_dir / "notes.txt"
+    first_eml.write_text("", encoding="utf-8")
+    second_eml.write_text("", encoding="utf-8")
+    ignore_txt.write_text("ignore", encoding="utf-8")
+
+    calls: list[Path] = []
+
+    def _fake_pipeline(path: Path, batch: typing.Any) -> None:
+        calls.append(path)
+
+    monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
+
+    result = runner.invoke(app, ["--eml", str(eml_dir)])
+    assert result.exit_code == 0
+    assert calls == [second_eml, first_eml]
+
+
+def test_cli_run_with_eml_directory_isolates_file_errors(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Directory input keeps processing after a per-file pipeline failure."""
+    eml_dir = tmp_path / "inbox"
+    eml_dir.mkdir(parents=True, exist_ok=True)
+    first_eml = eml_dir / "a_schedule.eml"
+    second_eml = eml_dir / "b_schedule.eml"
+    first_eml.write_text("", encoding="utf-8")
+    second_eml.write_text("", encoding="utf-8")
+
+    calls: list[Path] = []
+
+    def _fake_pipeline(path: Path, batch: typing.Any) -> None:
+        calls.append(path)
+        if path == first_eml:
+            raise typer.Exit(1)
+
+    monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
+
+    result = runner.invoke(app, ["--eml", str(eml_dir)])
+    assert result.exit_code == 1
+    assert calls == [first_eml, second_eml]
 
 
 def test_cli_runs_startup_retention_cleanup(monkeypatch: typing.Any) -> None:
@@ -220,8 +270,10 @@ def test_cli_eml_wizard_offers_alias_prompt() -> None:
     conn.close()
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    # Location enrichment (n), then alias (y), My Coffee Shop, export (n)
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\ny\nMy Coffee Shop\nn\n")
+    # Location (n), alias (y), My Coffee Shop, export (n), output dir (Enter)
+    result = runner.invoke(
+        app, ["--eml", str(eml_path)], input="n\ny\nMy Coffee Shop\nn\n\n"
+    )
     assert result.exit_code == 0
     assert "alias" in result.output.lower()
     assert "My Coffee Shop" in result.output
@@ -233,8 +285,8 @@ def test_cli_eml_wizard_skips_alias_when_set() -> None:
     _set_location_alias(loc_id, "Work")
     _clear_location_full_address("100", "TestTown")
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    # Location enrichment (n), export (n) — alias already set so no alias prompt
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    # Location (n), export (n), output dir (Enter) — alias already set
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n\n")
     assert result.exit_code == 0
     assert "set an alias" not in result.output.lower()
 
@@ -250,22 +302,34 @@ def test_cli_eml_wizard_decline_alias() -> None:
     conn.close()
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    # Location (n), alias (n), export (n)
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n")
+    # Location (n), alias (n), export (n), output dir (Enter)
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n\n")
     assert result.exit_code == 0
     assert "set an alias for" in result.output.lower()
     assert "alias set:" not in result.output.lower()
 
 
-def test_cli_location_enrichment_quit_exits_without_export() -> None:
-    """When user answers q to location enrichment, program exits without offering export."""
+def test_cli_keyboard_interrupt_shows_cancelled_message(
+    monkeypatch: typing.Any,
+) -> None:
+    """When KeyboardInterrupt is raised during prompt, show message and exit 130."""
     _ensure_location("100", "TestTown")
     _clear_location_full_address("100", "TestTown")
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="q\n")
-    assert result.exit_code == 0
-    assert "Location detected" in result.output
-    assert "ICS exported" not in result.output
+    prompt_count = 0
+
+    def _raise_on_first_prompt(*args: typing.Any, **kwargs: typing.Any) -> str:
+        nonlocal prompt_count
+        prompt_count += 1
+        if prompt_count == 1:
+            raise KeyboardInterrupt
+        return "n"
+
+    monkeypatch.setattr("typer.prompt", _raise_on_first_prompt)
+
+    result = runner.invoke(app, ["--eml", str(eml_path)])
+    assert result.exit_code == 130
+    assert "cancelled" in result.output.lower() or "Operation cancelled" in result.output
 
 
 def test_cli_location_enrichment_saves_full_address(
@@ -284,8 +348,8 @@ def test_cli_location_enrichment_saves_full_address(
     monkeypatch.setattr("builtins.input", _fake_input)
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    # y = add address (lines from _fake_input), then n (alias), n (export)
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="y\nn\nn\n")
+    # y = add address (lines from _fake_input), then n (alias), n (export), output dir
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="y\nn\nn\n\n")
     assert result.exit_code == 0
     assert "Full address saved" in result.output
 
@@ -302,7 +366,7 @@ def test_cli_location_enrichment_skipped_when_full_address_stored() -> None:
     conn.close()
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
-    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n")
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\n\n")
     assert result.exit_code == 0
     assert "Would you like to add full address details" not in result.output
 
@@ -320,9 +384,10 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     monkeypatch: typing.Any, tmp_path: Path
 ) -> None:
     """When exporting from --eml, default dir is .../export/ (filename has employee prefix)."""
+    monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: None)
     loc_id = _ensure_location("100", "TestTown")
     _set_location_alias(loc_id, "Work @ Little Tokyo")
-    _clear_location_full_address("100", "TestTown")  # ensure location prompt appears
+    _clear_location_full_address("100", "TestTown")
 
     captured: dict[str, Path] = {}
 
@@ -344,7 +409,7 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     eml_path = eml_dir / fixture_eml.name
     eml_path.write_text(fixture_eml.read_text(encoding="utf-8"), encoding="utf-8")
 
-    # Location (n); alias already set so skipped; export (y), employee alias (n), output dir (Enter)
+    # Location (n); alias set so skip; export (y), employee alias (n), output dir (Enter)
     result = runner.invoke(
         app,
         ["--eml", str(eml_path)],
@@ -354,3 +419,56 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     assert "output_dir" in captured
     expected = schedule_root / "export"
     assert captured["output_dir"] == expected
+
+
+def test_read_yna_prompt_parsing(monkeypatch: typing.Any) -> None:
+    """_read_yna_prompt returns y, n, or a; empty/default maps to y."""
+    from qsr_ics.cli import _read_yna_prompt
+
+    for raw, expected in [
+        ("", "y"),
+        ("y", "y"),
+        ("Y", "y"),
+        ("n", "n"),
+        ("N", "n"),
+        ("a", "a"),
+        ("A", "a"),
+    ]:
+        monkeypatch.setattr("typer.prompt", lambda *a, _r=raw, **k: _r)
+        assert _read_yna_prompt("Test?", default="y") == expected
+
+
+def test_cli_export_uses_stored_dir_when_valid(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """When get_export_output_dir returns a valid path, output dir is not prompted."""
+    stored = tmp_path / "stored_export"
+    stored.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: stored)
+    loc_id = _ensure_location("100", "TestTown")
+    _set_location_alias(loc_id, "Work")
+    _clear_location_full_address("100", "TestTown")
+
+    prompted: list[str] = []
+    input_iter = iter(["n", "n", "y", "n"])
+
+    def _track_prompt(*args: typing.Any, **kwargs: typing.Any) -> str:
+        msg = args[0] if args else ""
+        prompted.append(msg)
+        return next(input_iter, "n")
+
+    monkeypatch.setattr("typer.prompt", _track_prompt)
+
+    def _fake_export(
+        repo: ScheduleRepository, work_week_id: int, timezone_name: str, output_dir: Path
+    ) -> Path:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        return output_dir / "dummy.ics"
+
+    monkeypatch.setattr("qsr_ics.cli.export_work_week_to_ics", _fake_export)
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)])
+    assert result.exit_code == 0, result.output
+    output_prompts = [p for p in prompted if "Output directory" in p]
+    assert len(output_prompts) == 0, "Should not prompt for output dir when stored is set"

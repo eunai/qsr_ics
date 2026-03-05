@@ -53,3 +53,39 @@ def get_database_path() -> Path:
     path = Path(DATABASE_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+_EXPORT_DIR_FILENAME = "export_output_dir.txt"
+
+
+def _export_dir_state_path() -> Path:
+    """Path to the file storing the last-used export output directory."""
+    return get_database_path().parent / _EXPORT_DIR_FILENAME
+
+
+def get_export_output_dir() -> Path | None:
+    """Return the stored export output directory if it exists and is valid; else None."""
+    state_path = _export_dir_state_path()
+    if not state_path.is_file():
+        return None
+    try:
+        raw = state_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    path = Path(raw)
+    if path.is_dir():
+        return path
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    except OSError:
+        return None
+
+
+def set_export_output_dir(path: Path) -> None:
+    """Persist the export output directory for future runs."""
+    state_path = _export_dir_state_path()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(str(path.resolve()), encoding="utf-8")

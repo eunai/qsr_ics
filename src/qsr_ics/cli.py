@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import typing
+from dataclasses import dataclass
 from pathlib import Path
 
 import typer
@@ -16,10 +17,12 @@ from qsr_ics.config import (
     RETENTION_DAYS_SCHEDULE,
     TIMEZONE,
     get_database_path,
+    get_export_output_dir,
     get_log_dir_path,
+    set_export_output_dir,
 )
 from qsr_ics.export import export_work_week_to_ics
-from qsr_ics.ingestion import parse_eml
+from qsr_ics.ingestion import discover_eml_files, parse_eml
 from qsr_ics.logging_config import setup_logging
 from qsr_ics.normalization import normalize_schedule
 from qsr_ics.persistence import ScheduleRepository, init_db
@@ -84,6 +87,33 @@ app.add_typer(alias_app, name="alias")
 console = Console()
 logger = logging.getLogger("qsr_ics")
 
+_YNA_SUFFIX = " y/n/a [y]: "
+
+
+@dataclass
+class _BatchPromptState:
+    """Tracks 'yes to all' choices across multiple .eml files in one run."""
+
+    enrich_location: str | None = None  # None = ask; "y"/"n" = use for rest
+    offer_alias: str | None = None
+    offer_export: str | None = None
+    set_employee_alias: str | None = None
+
+
+def _read_yna_prompt(prompt_message: str, default: str = "y") -> str:
+    """Read a y/n/a confirmation; return "y", "n", or "a". Empty input → default."""
+    raw: str = typer.prompt(prompt_message + _YNA_SUFFIX, default=default).strip().lower()
+    if not raw:
+        return default
+    first = raw[0]
+    if first == "y":
+        return "y"
+    if first == "n":
+        return "n"
+    if first == "a":
+        return "a"
+    return default
+
 
 def _sanitize_path_token(value: str) -> str:
     """Convert text to a filesystem-friendly token for directories."""
@@ -116,11 +146,15 @@ def _run_startup_retention_cleanup() -> None:
         )
 
 
-def _maybe_enrich_location(repo: ScheduleRepository, work_week_id: int) -> bool:
-    """Prompt to add full address when none is stored. Returns False if user chose q (quit)."""
+def _maybe_enrich_location(
+    repo: ScheduleRepository,
+    work_week_id: int,
+    batch: _BatchPromptState,
+) -> None:
+    """Prompt to add full address when none is stored. Uses y/n/a [y]; "a" = skip for rest."""
     meta = repo.get_export_work_week(work_week_id)
     if meta is None:
-        return True
+        return
 
     (
         _name,
@@ -134,17 +168,22 @@ def _maybe_enrich_location(repo: ScheduleRepository, work_week_id: int) -> bool:
         full_address,
     ) = meta
     if full_address and full_address.strip():
-        return True
+        return
 
-    partial = f"{location_code} - {building_nickname}"
-    choice = typer.prompt(
-        f"Location detected: {partial}\nWould you like to add full address details? (Y/n/q)",
-        default="n",
-    ).strip().lower()
-    if choice == "q":
-        return False
-    if choice != "y":
-        return True
+    if batch.enrich_location is not None:
+        if batch.enrich_location != "y":
+            return
+    else:
+        partial = f"{location_code} - {building_nickname}"
+        choice = _read_yna_prompt(
+            f"Location detected: {partial}\nWould you like to add full address details?",
+            default="y",
+        )
+        if choice == "a":
+            batch.enrich_location = "n"
+            return
+        if choice == "n":
+            return
 
     console.print(
         "Line 1: Venue (optional). Then address lines. Empty line to finish."
@@ -161,11 +200,14 @@ def _maybe_enrich_location(repo: ScheduleRepository, work_week_id: int) -> bool:
     if lines:
         repo.set_location_full_address(location_code, building_nickname, "\n".join(lines))
         console.print("[green]Full address saved.[/green]")
-    return True
 
 
-def _maybe_offer_alias(repo: ScheduleRepository, work_week_id: int) -> None:
-    """Prompt to set a location alias when one isn't configured yet."""
+def _maybe_offer_alias(
+    repo: ScheduleRepository,
+    work_week_id: int,
+    batch: _BatchPromptState,
+) -> None:
+    """Prompt to set a location alias when one isn't configured yet. "a" = skip for rest."""
     meta = repo.get_export_work_week(work_week_id)
     if meta is None:
         return
@@ -184,11 +226,20 @@ def _maybe_offer_alias(repo: ScheduleRepository, work_week_id: int) -> None:
     if alias:
         return
 
-    should_set = typer.confirm(
-        f"Set an alias for {location_code} - {building_nickname}?", default=False
-    )
-    if not should_set:
-        return
+    if batch.offer_alias is not None:
+        if batch.offer_alias != "y":
+            return
+    else:
+        choice = _read_yna_prompt(
+            f"Set an alias for {location_code} - {building_nickname}?",
+            default="y",
+        )
+        if choice == "a":
+            batch.offer_alias = "n"
+            return
+        if choice == "n":
+            return
+        batch.offer_alias = "y"
 
     new_alias = typer.prompt("Alias").strip()
     if not new_alias:
@@ -209,15 +260,26 @@ def _maybe_offer_alias(repo: ScheduleRepository, work_week_id: int) -> None:
 
 
 def _maybe_offer_export(
-    repo: ScheduleRepository, work_week_id: int, eml_path: Path | None = None
+    repo: ScheduleRepository,
+    work_week_id: int,
+    eml_path: Path | None,
+    batch: _BatchPromptState,
 ) -> None:
-    """Offer ICS export only when DB has at least one employee and one schedule."""
+    """Offer ICS export when DB has data. Uses y/n/a [y]; "a" = export all remaining."""
     if not repo.can_offer_export():
         return
 
-    should_export = typer.confirm("Export this schedule to .ics?", default=False)
-    if not should_export:
-        return
+    if batch.offer_export is not None:
+        if batch.offer_export != "y":
+            return
+    else:
+        choice = _read_yna_prompt("Export this schedule to .ics?", default="y")
+        if choice == "a":
+            batch.offer_export = "y"
+        elif choice == "n":
+            return
+        else:
+            pass
 
     export_meta = repo.get_export_work_week(work_week_id)
     if export_meta is None:
@@ -236,24 +298,42 @@ def _maybe_offer_export(
     ) = export_meta
 
     if not employee_alias:
-        should_set_employee_alias = typer.confirm(
-            f"Set employee alias for exports (example: {employee_display_name} -> francis)?",
-            default=False,
-        )
-        if should_set_employee_alias:
-            new_employee_alias = typer.prompt("Employee alias").strip()
-            if new_employee_alias:
-                repo.set_employee_alias_by_hash(employee_hash, new_employee_alias)
-                employee_alias = new_employee_alias
-                console.print(f"[green]Employee alias set:[/green] {new_employee_alias}")
+        if batch.set_employee_alias is not None:
+            pass
+        else:
+            choice = _read_yna_prompt(
+                f"Set employee alias for exports (example: {employee_display_name} -> francis)?",
+                default="y",
+            )
+            if choice == "a":
+                batch.set_employee_alias = "n"
+            elif choice == "y":
+                new_employee_alias = typer.prompt("Employee alias").strip()
+                if new_employee_alias:
+                    repo.set_employee_alias_by_hash(employee_hash, new_employee_alias)
+                    console.print(
+                        f"[green]Employee alias set:[/green] {new_employee_alias}"
+                    )
 
-    if eml_path is not None:
-        default_dir = eml_path.parent.parent / "export"
+    stored_dir = get_export_output_dir()
+    if stored_dir is not None:
+        output_dir = stored_dir
     else:
-        default_dir = Path.cwd() / "export"
+        if eml_path is not None:
+            default_dir = eml_path.parent.parent / "export"
+        else:
+            default_dir = Path.cwd() / "export"
+        output_input = typer.prompt(
+            "Output directory", default=str(default_dir)
+        ).strip()
+        output_dir = Path(output_input)
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            console.print(f"[red]Invalid output directory:[/red] {output_dir}")
+            return
+        set_export_output_dir(output_dir)
 
-    output_input = typer.prompt("Output directory", default=str(default_dir)).strip()
-    output_dir = Path(output_input)
     output_path = export_work_week_to_ics(
         repo=repo,
         work_week_id=work_week_id,
@@ -263,7 +343,7 @@ def _maybe_offer_export(
     console.print(f"[green]ICS exported:[/green] {output_path}")
 
 
-def _run_eml_pipeline(eml_path: Path) -> None:
+def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
     """Ingest → normalize → validate → persist → display."""
     if not eml_path.exists():
         console.print(f"[red]File not found:[/red] {eml_path}")
@@ -318,12 +398,67 @@ def _run_eml_pipeline(eml_path: Path) -> None:
 
     display_schedule(console, validated)
     console.print("[green]Schedule saved successfully.[/green]")
-    if not _maybe_enrich_location(repo, ww_id):
-        conn.close()
-        raise typer.Exit(0)
-    _maybe_offer_alias(repo, ww_id)
-    _maybe_offer_export(repo, ww_id, eml_path=eml_path)
+    _maybe_enrich_location(repo, ww_id, batch)
+    _maybe_offer_alias(repo, ww_id, batch)
+    _maybe_offer_export(repo, ww_id, eml_path, batch)
     conn.close()
+
+
+def _collect_eml_paths(input_paths: list[Path]) -> list[Path]:
+    """Expand file/directory inputs into concrete .eml files."""
+    discovered: list[Path] = []
+    for input_path in input_paths:
+        discovered.extend(discover_eml_files(input_path))
+    return discovered
+
+
+def _run_eml_inputs(input_paths: list[Path]) -> int:
+    """Process discovered .eml files independently; return failure count."""
+    try:
+        discovered_paths = _collect_eml_paths(input_paths)
+    except (FileNotFoundError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+
+    if not discovered_paths:
+        console.print("[yellow]No .eml files found in provided input path(s).[/yellow]")
+        return 1
+
+    failed = 0
+    batch = _BatchPromptState()
+    for eml_path in discovered_paths:
+        try:
+            _run_eml_pipeline(eml_path, batch)
+        except typer.Exit as exc:
+            if exc.exit_code in {None, 0}:
+                continue
+            failed += 1
+            console.print(f"[red]Failed:[/red] {eml_path}")
+            logger.error(
+                "eml pipeline failed",
+                extra={
+                    "stage": "cli",
+                    "employee_hash": "",
+                    "status": "error",
+                    "error_code": "EML_PIPELINE_FAILED",
+                    "path": str(eml_path),
+                    "exit_code": exc.exit_code,
+                },
+            )
+        except Exception:
+            failed += 1
+            console.print(f"[red]Failed:[/red] {eml_path}")
+            logger.exception(
+                "unexpected eml pipeline failure",
+                extra={
+                    "stage": "cli",
+                    "employee_hash": "",
+                    "status": "error",
+                    "error_code": "EML_PIPELINE_EXCEPTION",
+                    "path": str(eml_path),
+                },
+            )
+    return failed
 
 
 def _run_interactive() -> None:
@@ -361,10 +496,10 @@ def _run_interactive() -> None:
     week_label = f"{week_row[1]} to {week_row[2]}" if week_row else ""
 
     display_shifts_from_db(console, shifts, emp_name, week_label)
-    if not _maybe_enrich_location(repo, ww_id):
-        conn.close()
-        return
-    _maybe_offer_export(repo, ww_id)
+    batch = _BatchPromptState()
+    _maybe_enrich_location(repo, ww_id, batch)
+    _maybe_offer_alias(repo, ww_id, batch)
+    _maybe_offer_export(repo, ww_id, None, batch)
     conn.close()
 
 
@@ -437,7 +572,7 @@ def alias_set() -> None:
         console.print("[green]Alias cleared.[/green]")
 
 
-@app.callback(invoke_without_command=True)  # type: ignore[untyped-decorator]
+@app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     eml: typing.Annotated[
@@ -445,7 +580,7 @@ def main(
         typer.Option(
             "--eml",
             "-e",
-            help="Path to an .eml schedule file. Extra paths are processed sequentially.",
+            help="Path to a .eml file or a directory containing .eml files.",
         ),
     ] = None,
 ) -> None:
@@ -456,18 +591,25 @@ def main(
     if ctx.invoked_subcommand is not None:
         return
 
-    if eml is not None:
-        eml_paths = [*(Path(token) for token in eml.split(_MULTI_EML_SEPARATOR))]
-        for eml_path in eml_paths:
-            _run_eml_pipeline(eml_path)
+    try:
+        if eml is not None:
+            input_paths = [
+                *(Path(token) for token in eml.split(_MULTI_EML_SEPARATOR))
+            ]
+            failed_count = _run_eml_inputs(input_paths)
+            raise typer.Exit(1 if failed_count > 0 else 0)
+
+        if ctx.args:
+            console.print(
+                "[red]Unexpected arguments. Use --eml <path> [more .eml paths].[/red]"
+            )
+            raise typer.Exit(2)
+
+        _run_interactive()
         raise typer.Exit(0)
-
-    if ctx.args:
-        console.print("[red]Unexpected arguments. Use --eml <path> [more .eml paths].[/red]")
-        raise typer.Exit(2)
-
-    _run_interactive()
-    raise typer.Exit(0)
+    except KeyboardInterrupt:
+        console.print("[yellow]Operation cancelled by user.[/yellow]")
+        raise typer.Exit(130)
 
 
 if __name__ == "__main__":
