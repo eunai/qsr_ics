@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import hashlib
 import typing
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,6 +121,12 @@ def _sanitize_path_token(value: str) -> str:
     normalized = "".join(ch if ch.isalnum() else "_" for ch in value.strip())
     compact = "_".join(part for part in normalized.split("_") if part)
     return compact or "employee"
+
+
+def _path_fingerprint(path: Path) -> str:
+    """Return a short non-reversible identifier for a source path."""
+    digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()
+    return digest[:12]
 
 
 def _run_startup_retention_cleanup() -> None:
@@ -383,25 +390,27 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
 
     db_path = get_database_path()
     conn = init_db(str(db_path))
-    repo = ScheduleRepository(conn)
-    ww_id = repo.save_work_week(validated)
+    try:
+        repo = ScheduleRepository(conn)
+        ww_id = repo.save_work_week(validated)
 
-    logger.info(
-        "persistence complete",
-        extra={
-            "stage": "persistence",
-            "employee_hash": validated.employee_hash,
-            "week_start": str(validated.week_start),
-            "status": "saved",
-        },
-    )
+        logger.info(
+            "persistence complete",
+            extra={
+                "stage": "persistence",
+                "employee_hash": validated.employee_hash,
+                "week_start": str(validated.week_start),
+                "status": "saved",
+            },
+        )
 
-    display_schedule(console, validated)
-    console.print("[green]Schedule saved successfully.[/green]")
-    _maybe_enrich_location(repo, ww_id, batch)
-    _maybe_offer_alias(repo, ww_id, batch)
-    _maybe_offer_export(repo, ww_id, eml_path, batch)
-    conn.close()
+        display_schedule(console, validated)
+        console.print("[green]Schedule saved successfully.[/green]")
+        _maybe_enrich_location(repo, ww_id, batch)
+        _maybe_offer_alias(repo, ww_id, batch)
+        _maybe_offer_export(repo, ww_id, eml_path, batch)
+    finally:
+        conn.close()
 
 
 def _collect_eml_paths(input_paths: list[Path]) -> list[Path]:
@@ -441,7 +450,7 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
                     "employee_hash": "",
                     "status": "error",
                     "error_code": "EML_PIPELINE_FAILED",
-                    "path": str(eml_path),
+                    "source_ref": _path_fingerprint(eml_path),
                     "exit_code": exc.exit_code,
                 },
             )
@@ -455,7 +464,7 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
                     "employee_hash": "",
                     "status": "error",
                     "error_code": "EML_PIPELINE_EXCEPTION",
-                    "path": str(eml_path),
+                    "source_ref": _path_fingerprint(eml_path),
                 },
             )
     return failed

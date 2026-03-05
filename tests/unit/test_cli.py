@@ -1,6 +1,7 @@
 """Tests for CLI entrypoint."""
 
 import typing
+import logging
 from pathlib import Path
 
 import typer
@@ -100,6 +101,32 @@ def test_cli_run_with_multiple_eml_files_isolates_failures(
     result = runner.invoke(app, ["--eml", str(first_eml), str(second_eml)])
     assert result.exit_code == 1
     assert calls == [first_eml, second_eml]
+
+
+def test_cli_failure_logging_redacts_eml_path(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Failed per-file processing logs source_ref, not the raw source path."""
+    first_eml = tmp_path / "francis_private_schedule.eml"
+    first_eml.write_text("", encoding="utf-8")
+
+    def _fake_pipeline(path: Path, batch: typing.Any) -> None:
+        raise typer.Exit(1)
+
+    monkeypatch.setattr("qsr_ics.cli._run_eml_pipeline", _fake_pipeline)
+
+    result = runner.invoke(app, ["--eml", str(first_eml)])
+    assert result.exit_code == 1
+
+    logger = logging.getLogger("qsr_ics")
+    file_handler = next((h for h in logger.handlers if hasattr(h, "baseFilename")), None)
+    assert file_handler is not None
+    log_path = Path(file_handler.baseFilename)
+    content = log_path.read_text(encoding="utf-8")
+    assert "EML_PIPELINE_FAILED" in content
+    assert "source_ref" in content
+    assert str(first_eml) not in content
+    assert first_eml.name not in content
 
 
 def test_cli_run_with_eml_directory_scans_sorted_files(
