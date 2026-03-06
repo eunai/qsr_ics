@@ -1,7 +1,7 @@
 """Tests for CLI entrypoint."""
 
-import typing
 import logging
+import typing
 from pathlib import Path
 
 import typer
@@ -29,10 +29,69 @@ def test_cli_help() -> None:
 
 
 def test_cli_run_flagless() -> None:
-    """Running with no args exits 0 (no data message when DB is empty)."""
-    result = runner.invoke(app, [])
+    """Running with no args shows management menu; choosing Quit exits 0."""
+    result = runner.invoke(app, [], input="4\n")
     assert result.exit_code == 0
-    assert "employee" in result.output.lower() or "schedule" in result.output.lower()
+    assert "Management menu" in result.output or "Locations" in result.output
+
+
+def test_cli_flagless_locations_menu_shows_table() -> None:
+    """Flagless: choose Locations then back to menu shows locations table or empty message."""
+    result = runner.invoke(app, [], input="1\n0\n4\n")
+    assert result.exit_code == 0
+    assert "Locations" in result.output
+    assert "back to menu" in result.output or "Location ID" in result.output
+
+
+def test_cli_flagless_employees_menu_shows_table() -> None:
+    """Flagless: choose Employees then back to menu shows employees table or empty message."""
+    result = runner.invoke(app, [], input="2\n0\n4\n")
+    assert result.exit_code == 0
+    assert "Employees" in result.output
+    assert "back to menu" in result.output or "Employee ID" in result.output
+
+
+def test_cli_flagless_view_schedule_choice() -> None:
+    """Flagless: choose View schedule (3) then Quit (4) hits interactive path."""
+    result = runner.invoke(app, [], input="3\n4\n")
+    assert result.exit_code == 0
+    assert "employee" in result.output.lower() or "schedule" in result.output.lower() or "Management menu" in result.output
+
+
+def test_cli_flagless_locations_change_alias() -> None:
+    """Flagless: Locations menu, select location, change alias, then quit."""
+    loc_id = _ensure_location("555", "Downtown")
+    result = runner.invoke(
+        app,
+        [],
+        input=f"1\n{loc_id}\n1\nNewLocationAlias\n0\n4\n",
+    )
+    assert result.exit_code == 0
+    assert "Alias updated" in result.output or "updated" in result.output.lower()
+    conn = init_db(_cli_db_path())
+    repo = ScheduleRepository(conn)
+    locations = repo.list_locations()
+    conn.close()
+    assert any(loc[3] == "NewLocationAlias" for loc in locations)
+
+
+def test_cli_flagless_employees_change_alias() -> None:
+    """Flagless: add schedule, Employees menu, select employee, change alias, then quit."""
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n\n")
+    conn = init_db(_cli_db_path())
+    repo = ScheduleRepository(conn)
+    employees = repo.list_employees_with_alias()
+    conn.close()
+    assert len(employees) >= 1
+    emp_id = employees[0][0]
+    result = runner.invoke(
+        app,
+        [],
+        input=f"2\n{emp_id}\n1\njane_export\n0\n4\n",
+    )
+    assert result.exit_code == 0
+    assert "Alias updated" in result.output or "updated" in result.output.lower()
 
 
 def test_cli_run_with_eml_file_not_found(tmp_path: Path) -> None:

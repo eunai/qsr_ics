@@ -65,6 +65,7 @@ def test_set_and_get_export_output_dir(monkeypatch: typing.Any, tmp_path: Path) 
     db_dir = tmp_path / "data"
     db_dir.mkdir(parents=True)
     monkeypatch.setattr(config_module, "DATABASE_PATH", str(db_dir / "qsr.db"))
+    monkeypatch.setattr(config_module, "_is_system_temp_path", lambda _: False)
     from qsr_ics.config import get_export_output_dir, set_export_output_dir
 
     export_dir = tmp_path / "export"
@@ -80,6 +81,7 @@ def test_get_export_output_dir_creates_missing_dir(monkeypatch: typing.Any, tmp_
     db_dir = tmp_path / "data"
     db_dir.mkdir(parents=True)
     monkeypatch.setattr(config_module, "DATABASE_PATH", str(db_dir / "qsr.db"))
+    monkeypatch.setattr(config_module, "_is_system_temp_path", lambda _: False)
     from qsr_ics.config import get_export_output_dir, set_export_output_dir
 
     new_export = tmp_path / "new_export_dir"
@@ -105,3 +107,82 @@ def test_get_export_output_dir_returns_none_for_empty_stored_path(
     from qsr_ics.config import get_export_output_dir
 
     assert get_export_output_dir() is None
+
+
+def test_is_system_temp_path_returns_true_under_temp(tmp_path: Path) -> None:
+    """_is_system_temp_path returns True for a path under the system temp directory."""
+    import tempfile
+
+    from qsr_ics.config import _is_system_temp_path
+
+    temp_base = Path(tempfile.gettempdir())
+    sub = temp_base / "pytest_export_test"
+    assert _is_system_temp_path(sub) is True
+    assert _is_system_temp_path(temp_base) is True
+
+
+def test_get_export_output_dir_returns_none_when_stored_path_is_under_temp(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """get_export_output_dir returns None and clears state when stored path is under system temp."""
+    import tempfile
+
+    import qsr_ics.config as config_module
+
+    db_dir = tmp_path / "data"
+    db_dir.mkdir(parents=True)
+    state_file = db_dir / "export_output_dir.txt"
+    temp_export = Path(tempfile.gettempdir()) / "qsr_export_test"
+    state_file.write_text(str(temp_export), encoding="utf-8")
+    monkeypatch.setattr(config_module, "DATABASE_PATH", str(db_dir / "qsr.db"))
+    from qsr_ics.config import get_export_output_dir
+
+    assert get_export_output_dir() is None
+    assert state_file.read_text(encoding="utf-8").strip() == ""
+
+
+def test_set_export_output_dir_does_not_persist_temp_path(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """set_export_output_dir does not write state file when path is under system temp."""
+    import tempfile
+
+    import qsr_ics.config as config_module
+
+    db_dir = tmp_path / "data"
+    db_dir.mkdir(parents=True)
+    monkeypatch.setattr(config_module, "DATABASE_PATH", str(db_dir / "qsr.db"))
+    from qsr_ics.config import get_export_output_dir, set_export_output_dir
+
+    temp_export = Path(tempfile.gettempdir()) / "qsr_export_do_not_save"
+    set_export_output_dir(temp_export)
+    assert get_export_output_dir() is None
+    state_file = db_dir / "export_output_dir.txt"
+    assert not state_file.exists() or state_file.read_text(encoding="utf-8").strip() == ""
+
+
+def test_default_timezone_returns_utc_when_no_iana_key() -> None:
+    """_default_timezone returns UTC when tzinfo has no IANA key (e.g. Windows)."""
+    from unittest.mock import MagicMock, patch
+
+    from qsr_ics.config import _default_timezone
+
+    # tzinfo with no .key attribute (or non-string key) triggers fallback
+    mock_tz = MagicMock()
+    mock_tz.key = None
+    with patch("qsr_ics.config.datetime") as mdt:
+        mdt.now.return_value.astimezone.return_value.tzinfo = mock_tz
+        result = _default_timezone()
+    assert result == "UTC"
+
+
+def test_default_timezone_returns_utc_on_exception() -> None:
+    """_default_timezone returns UTC when astimezone raises."""
+    from unittest.mock import patch
+
+    from qsr_ics.config import _default_timezone
+
+    with patch("qsr_ics.config.datetime") as mdt:
+        mdt.now.return_value.astimezone.side_effect = Exception("tz failure")
+        result = _default_timezone()
+    assert result == "UTC"

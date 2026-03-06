@@ -2,6 +2,7 @@
 
 import logging
 import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -58,13 +59,27 @@ def get_database_path() -> Path:
 _EXPORT_DIR_FILENAME = "export_output_dir.txt"
 
 
+def _is_system_temp_path(path: Path) -> bool:
+    """Return True if path is under the system temp directory (e.g. AppData/Local/Temp, /tmp)."""
+    try:
+        resolved = path.resolve()
+        temp_dir = Path(tempfile.gettempdir()).resolve()
+        return temp_dir in resolved.parents or resolved == temp_dir
+    except (OSError, RuntimeError):
+        return False
+
+
 def _export_dir_state_path() -> Path:
     """Path to the file storing the last-used export output directory."""
     return get_database_path().parent / _EXPORT_DIR_FILENAME
 
 
 def get_export_output_dir() -> Path | None:
-    """Return the stored export output directory if it exists and is valid; else None."""
+    """Return the stored export output directory if it exists and is valid; else None.
+
+    Stored paths under the system temp directory are treated as invalid (return None)
+    and the state file is cleared so the CLI uses the computed default.
+    """
     state_path = _export_dir_state_path()
     if not state_path.is_file():
         return None
@@ -75,6 +90,12 @@ def get_export_output_dir() -> Path | None:
     if not raw:
         return None
     path = Path(raw)
+    if _is_system_temp_path(path):
+        try:
+            state_path.write_text("", encoding="utf-8")
+        except OSError:
+            pass
+        return None
     if path.is_dir():
         return path
     try:
@@ -85,7 +106,12 @@ def get_export_output_dir() -> Path | None:
 
 
 def set_export_output_dir(path: Path) -> None:
-    """Persist the export output directory for future runs."""
+    """Persist the export output directory for future runs.
+
+    Paths under the system temp directory are not persisted.
+    """
+    if _is_system_temp_path(path):
+        return
     state_path = _export_dir_state_path()
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(str(path.resolve()), encoding="utf-8")

@@ -55,20 +55,21 @@ def build_deterministic_uid(employee_hash: str, shift_date: str, shift_start: st
     return hashlib.sha256(raw).hexdigest()
 
 
-def _build_vtimezone(timezone_name: str) -> Timezone:
+def _build_vtimezone(timezone_name: str, year: int | None = None) -> Timezone:
     """Build a VTIMEZONE with STANDARD/DAYLIGHT sub-components from ZoneInfo."""
     tz = ZoneInfo(timezone_name)
+    probe_year = year if year is not None else datetime.now(UTC).year
 
-    jan = datetime(2026, 1, 15, 12, 0, 0, tzinfo=tz)
-    jul = datetime(2026, 7, 15, 12, 0, 0, tzinfo=tz)
+    jan = datetime(probe_year, 1, 15, 12, 0, 0, tzinfo=tz)
+    jul = datetime(probe_year, 7, 15, 12, 0, 0, tzinfo=tz)
     std_offset = jan.utcoffset() or timedelta(0)
     dst_offset = jul.utcoffset() or timedelta(0)
 
-    vtimezone = Timezone()
+    vtimezone = Timezone()  # type: ignore[no-untyped-call]
     vtimezone.add("tzid", timezone_name)
     vtimezone.add("x-lic-location", timezone_name)
 
-    standard = TimezoneStandard()
+    standard = TimezoneStandard()  # type: ignore[no-untyped-call]
     standard.add("dtstart", datetime(1970, 11, 1, 2, 0, 0))
     standard.add("tzoffsetfrom", dst_offset if std_offset != dst_offset else std_offset)
     standard.add("tzoffsetto", std_offset)
@@ -76,7 +77,7 @@ def _build_vtimezone(timezone_name: str) -> Timezone:
     vtimezone.add_component(standard)
 
     if std_offset != dst_offset:
-        daylight = TimezoneDaylight()
+        daylight = TimezoneDaylight()  # type: ignore[no-untyped-call]
         daylight.add("dtstart", datetime(1970, 3, 8, 2, 0, 0))
         daylight.add("tzoffsetfrom", std_offset)
         daylight.add("tzoffsetto", dst_offset)
@@ -86,14 +87,14 @@ def _build_vtimezone(timezone_name: str) -> Timezone:
     return vtimezone
 
 
-def _build_calendar(timezone_name: str) -> Calendar:
-    calendar = Calendar()
+def _build_calendar(timezone_name: str, year: int | None = None) -> Calendar:
+    calendar = Calendar()  # type: ignore[no-untyped-call]
     calendar.add("prodid", "-//qsr_ics//schedule export//EN")
     calendar.add("version", "2.0")
     calendar.add("calscale", "GREGORIAN")
 
     if timezone_name != "UTC":
-        calendar.add_component(_build_vtimezone(timezone_name))
+        calendar.add_component(_build_vtimezone(timezone_name, year=year))
 
     return calendar
 
@@ -136,12 +137,14 @@ def export_work_week_to_ics(
         else f"{location_code} - {building_nickname}"
     )
 
-    calendar = _build_calendar(timezone_name)
+    # Use work week year for VTIMEZONE so DST offsets match the exported period.
+    week_year = int(week_start[:4]) if len(week_start) >= 4 else None
+    calendar = _build_calendar(timezone_name, year=week_year)
     for shift_date, _day_name, shift_start, shift_end, is_off in shifts:
         if is_off or shift_start is None or shift_end is None:
             continue
 
-        event = Event()
+        event = Event()  # type: ignore[no-untyped-call]
         event_start = _to_timezone_aware_datetime(shift_date, shift_start, timezone_name)
         event_end = _to_timezone_aware_datetime(shift_date, shift_end, timezone_name)
         event.add("uid", build_deterministic_uid(employee_hash, shift_date, shift_start))

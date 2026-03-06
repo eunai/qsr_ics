@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import logging
 import hashlib
+import logging
 import typing
 from dataclasses import dataclass
 from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.prompt import IntPrompt
 from rich.table import Table
 from typer.core import TyperGroup
 
@@ -442,7 +443,7 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
             if exc.exit_code in {None, 0}:
                 continue
             failed += 1
-            console.print(f"[red]Failed:[/red] {eml_path}")
+            console.print(f"[red]Failed:[/red] {Path(eml_path).name}")
             logger.error(
                 "eml pipeline failed",
                 extra={
@@ -456,7 +457,7 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
             )
         except Exception:
             failed += 1
-            console.print(f"[red]Failed:[/red] {eml_path}")
+            console.print(f"[red]Failed:[/red] {Path(eml_path).name}")
             logger.exception(
                 "unexpected eml pipeline failure",
                 extra={
@@ -470,46 +471,191 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
     return failed
 
 
-def _run_interactive() -> None:
-    """Flagless mode: list employees, prompt, display schedule from DB."""
+def _run_main_menu() -> None:
+    """Flagless mode: show management menu (Locations, Employees, View schedule, Quit)."""
+    while True:
+        console.print("[bold]Management menu[/bold]")
+        console.print("  [cyan]1[/cyan] Locations")
+        console.print("  [cyan]2[/cyan] Employees")
+        console.print("  [cyan]3[/cyan] View schedule")
+        console.print("  [cyan]4[/cyan] Quit")
+        try:
+            choice = IntPrompt.ask(
+                "Choice",
+                default=4,
+                console=console,
+            )
+        except (KeyboardInterrupt, EOFError):
+            return
+        if choice == 1:
+            _run_locations_management()
+        elif choice == 2:
+            _run_employees_management()
+        elif choice == 3:
+            _run_interactive()
+        elif choice == 4:
+            return
+        else:
+            console.print("[yellow]Invalid choice.[/yellow]")
+
+
+def _run_locations_management() -> None:
+    """Show locations table; offer change alias, keep, or delete per location."""
     db_path = get_database_path()
     conn = init_db(str(db_path))
-    repo = ScheduleRepository(conn)
-
-    employees = repo.list_employees()
-    if not employees:
-        console.print("[dim]No employees or schedules in database yet.[/dim]")
-        console.print("  Add schedule data with: python -m qsr_ics --eml path/to/file.eml")
+    try:
+        repo = ScheduleRepository(conn)
+        while True:
+            locations = repo.list_locations()
+            if not locations:
+                console.print("[dim]No locations in database yet.[/dim]")
+                return
+            table = Table(title="Locations", show_lines=True)
+            table.add_column("ID", justify="right", style="cyan")
+            table.add_column("Location")
+            table.add_column("Alias")
+            for loc_id, code, building, alias in locations:
+                location_label = f"{code} - {building}"
+                alias_cell = alias if alias else "[dim]—[/dim]"
+                table.add_row(str(loc_id), location_label, alias_cell)
+            console.print(table)
+            try:
+                loc_id_choice = IntPrompt.ask(
+                    "Location ID (0 = back to menu)",
+                    default=0,
+                    console=console,
+                )
+            except (KeyboardInterrupt, EOFError):
+                return
+            if loc_id_choice == 0:
+                return
+            loc_row = next(
+                (r for r in locations if r[0] == loc_id_choice),
+                None,
+            )
+            if loc_row is None:
+                console.print("[red]Invalid location ID.[/red]")
+                continue
+            _loc_id, code, building, _alias = loc_row
+            console.print("[bold]Actions:[/bold] 1 Change alias  2 Keep  3 Delete")
+            try:
+                action = IntPrompt.ask("Action", default=2, console=console)
+            except (KeyboardInterrupt, EOFError):
+                return
+            if action == 1:
+                new_alias = typer.prompt("Alias (empty to clear)", default="").strip()
+                repo.set_location_alias(_loc_id, new_alias or None)
+                console.print("[green]Alias updated.[/green]")
+            elif action == 2:
+                pass
+            elif action == 3:
+                repo.delete_location(_loc_id)
+                console.print(f"[green]Location {code} - {building} deleted.[/green]")
+            else:
+                console.print("[yellow]Invalid action.[/yellow]")
+    finally:
         conn.close()
-        return
 
-    emp_id = display_employee_list(console, employees)
-    if emp_id is None:
+
+def _run_employees_management() -> None:
+    """Show employees table; offer change alias, keep, or delete per employee."""
+    db_path = get_database_path()
+    conn = init_db(str(db_path))
+    try:
+        repo = ScheduleRepository(conn)
+        while True:
+            employees = repo.list_employees_with_alias()
+            if not employees:
+                console.print("[dim]No employees in database yet.[/dim]")
+                return
+            table = Table(title="Employees", show_lines=True)
+            table.add_column("ID", justify="right", style="cyan")
+            table.add_column("Employee name")
+            table.add_column("Alias")
+            for emp_id, name, alias in employees:
+                alias_cell = alias if alias else "[dim]—[/dim]"
+                table.add_row(str(emp_id), name, alias_cell)
+            console.print(table)
+            try:
+                emp_id_choice = IntPrompt.ask(
+                    "Employee ID (0 = back to menu)",
+                    default=0,
+                    console=console,
+                )
+            except (KeyboardInterrupt, EOFError):
+                return
+            if emp_id_choice == 0:
+                return
+            emp_row = next(
+                (r for r in employees if r[0] == emp_id_choice),
+                None,
+            )
+            if emp_row is None:
+                console.print("[red]Invalid employee ID.[/red]")
+                continue
+            _emp_id, name, _alias = emp_row
+            console.print("[bold]Actions:[/bold] 1 Change alias  2 Keep  3 Delete")
+            try:
+                action = IntPrompt.ask("Action", default=2, console=console)
+            except (KeyboardInterrupt, EOFError):
+                return
+            if action == 1:
+                new_alias = typer.prompt("Alias (empty to clear)", default="").strip()
+                emp_list = repo.list_employees()
+                emp_match = next((e for e in emp_list if e[0] == _emp_id), None)
+                if emp_match:
+                    _eid, _ename, emp_hash = emp_match
+                    repo.set_employee_alias_by_hash(emp_hash, new_alias or None)
+                    console.print("[green]Alias updated.[/green]")
+            elif action == 2:
+                pass
+            elif action == 3:
+                repo.delete_employee(_emp_id)
+                console.print(f"[green]Employee {name} deleted.[/green]")
+            else:
+                console.print("[yellow]Invalid action.[/yellow]")
+    finally:
         conn.close()
-        return
 
-    weeks = repo.get_work_weeks_for_employee(emp_id)
-    if not weeks:
-        console.print("[dim]No work weeks found for this employee.[/dim]")
+
+def _run_interactive() -> None:
+    """View schedule: list employees, prompt, display schedule from DB."""
+    db_path = get_database_path()
+    conn = init_db(str(db_path))
+    try:
+        repo = ScheduleRepository(conn)
+
+        employees = repo.list_employees()
+        if not employees:
+            console.print("[dim]No employees or schedules in database yet.[/dim]")
+            console.print("  Add schedule data with: python -m qsr_ics --eml path/to/file.eml")
+            return
+
+        emp_id = display_employee_list(console, employees)
+        if emp_id is None:
+            return
+
+        weeks = repo.get_work_weeks_for_employee(emp_id)
+        if not weeks:
+            console.print("[dim]No work weeks found for this employee.[/dim]")
+            return
+
+        ww_id = display_employee_weeks(console, weeks)
+        if ww_id is None:
+            return
+
+        shifts = repo.get_shifts_for_work_week(ww_id)
+        emp_name = next((name for eid, name, _h in employees if eid == emp_id), "")
+        week_row = next((w for w in weeks if w[0] == ww_id), None)
+        week_label = f"{week_row[1]} to {week_row[2]}" if week_row else ""
+
+        display_shifts_from_db(console, shifts, emp_name, week_label)
+        batch = _BatchPromptState()
+        _maybe_enrich_location(repo, ww_id, batch)
+        _maybe_offer_alias(repo, ww_id, batch)
+        _maybe_offer_export(repo, ww_id, None, batch)
+    finally:
         conn.close()
-        return
-
-    ww_id = display_employee_weeks(console, weeks)
-    if ww_id is None:
-        conn.close()
-        return
-
-    shifts = repo.get_shifts_for_work_week(ww_id)
-    emp_name = next((name for eid, name, _h in employees if eid == emp_id), "")
-    week_row = next((w for w in weeks if w[0] == ww_id), None)
-    week_label = f"{week_row[1]} to {week_row[2]}" if week_row else ""
-
-    display_shifts_from_db(console, shifts, emp_name, week_label)
-    batch = _BatchPromptState()
-    _maybe_enrich_location(repo, ww_id, batch)
-    _maybe_offer_alias(repo, ww_id, batch)
-    _maybe_offer_export(repo, ww_id, None, batch)
-    conn.close()
 
 
 @alias_app.command("list")
@@ -614,7 +760,7 @@ def main(
             )
             raise typer.Exit(2)
 
-        _run_interactive()
+        _run_main_menu()
         raise typer.Exit(0)
     except KeyboardInterrupt:
         console.print("[yellow]Operation cancelled by user.[/yellow]")

@@ -34,7 +34,8 @@ class ScheduleRepository:
             return int(row[0])
 
         cur = self._conn.execute(
-            "INSERT INTO employees (employee_display_name, employee_hash, employee_alias) VALUES (?, ?, ?)",
+            """INSERT INTO employees (employee_display_name, employee_hash, employee_alias)
+               VALUES (?, ?, ?)""",
             (display_name, employee_hash, employee_alias),
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
@@ -162,6 +163,15 @@ class ScheduleRepository:
         )
         return cur.fetchall()
 
+    def list_employees_with_alias(
+        self,
+    ) -> list[tuple[int, str, str | None]]:
+        """Return all employees as (id, display_name, employee_alias) for management UI."""
+        cur = self._conn.execute(
+            "SELECT id, employee_display_name, employee_alias FROM employees ORDER BY id"
+        )
+        return cur.fetchall()
+
     def get_work_weeks_for_employee(self, employee_id: int) -> list[tuple[int, str, str, float]]:
         """Return work weeks for an employee as (id, week_start, week_end, total_hours)."""
         cur = self._conn.execute(
@@ -237,10 +247,45 @@ class ScheduleRepository:
         )
         return cur.fetchall()
 
+    def delete_location(self, location_id: int) -> None:
+        """Delete a location and all dependent work_weeks and shifts."""
+        cur = self._conn.execute(
+            "SELECT id FROM work_weeks WHERE location_id = ?", (location_id,)
+        )
+        ww_ids = [int(row[0]) for row in cur.fetchall()]
+        for ww_id in ww_ids:
+            self._conn.execute("DELETE FROM shifts WHERE work_week_id = ?", (ww_id,))
+        if ww_ids:
+            placeholders = ",".join("?" for _ in ww_ids)
+            self._conn.execute(
+                f"DELETE FROM work_weeks WHERE id IN ({placeholders})",  # noqa: S608
+                tuple(ww_ids),
+            )
+        self._conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+        self._conn.commit()
+
+    def delete_employee(self, employee_id: int) -> None:
+        """Delete an employee and all dependent work_weeks and shifts."""
+        cur = self._conn.execute(
+            "SELECT id FROM work_weeks WHERE employee_id = ?", (employee_id,)
+        )
+        ww_ids = [int(row[0]) for row in cur.fetchall()]
+        for ww_id in ww_ids:
+            self._conn.execute("DELETE FROM shifts WHERE work_week_id = ?", (ww_id,))
+        if ww_ids:
+            placeholders = ",".join("?" for _ in ww_ids)
+            self._conn.execute(
+                f"DELETE FROM work_weeks WHERE id IN ({placeholders})",  # noqa: S608
+                tuple(ww_ids),
+            )
+        self._conn.execute("DELETE FROM employees WHERE id = ?", (employee_id,))
+        self._conn.commit()
+
     def delete_work_weeks_older_than(self, cutoff_week_end: str, today_iso: str) -> int:
         """Delete old work_weeks and related shifts while preserving active current week.
 
-        A week is considered active/current when today is between week_start and week_end (inclusive).
+        A week is considered active/current when today is between week_start
+        and week_end (inclusive).
         """
         cur = self._conn.execute(
             """SELECT id

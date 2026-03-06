@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from qsr_ics.persistence import ScheduleRepository, init_db
@@ -10,8 +10,9 @@ from qsr_ics.persistence import ScheduleRepository, init_db
 
 def clean_schedule_retention(database_path: Path, retention_days_schedule: int) -> int:
     """Delete old work weeks while preserving current active schedules."""
-    cutoff_date = datetime.now().date() - timedelta(days=retention_days_schedule)
-    today_iso = datetime.now().date().isoformat()
+    now = datetime.now(UTC)
+    cutoff_date = now.date() - timedelta(days=retention_days_schedule)
+    today_iso = now.date().isoformat()
 
     conn = init_db(str(database_path))
     try:
@@ -26,10 +27,10 @@ def clean_log_retention(log_dir: Path, retention_days_logs: int) -> int:
     if not log_dir.exists():
         return 0
 
-    cutoff = datetime.now() - timedelta(days=retention_days_logs)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days_logs)
     removed = 0
     for file_path in log_dir.glob("*.jsonl"):
-        modified = datetime.fromtimestamp(file_path.stat().st_mtime)
+        modified = datetime.fromtimestamp(file_path.stat().st_mtime, tz=UTC)
         if modified < cutoff:
             file_path.unlink(missing_ok=True)
             removed += 1

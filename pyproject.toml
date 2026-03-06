@@ -4,25 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qsr_ics"
-version = "1.8.0"
+version = "1.9.0"
 description = "CLI pipeline (Python 3.13+): QSR schedule .eml → weekly .ics calendar files"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "typer",
-    "rich",
-    "icalendar",
-    "python-dateutil",
-    "python-dotenv",
-    "python-json-logger",
+    "typer>=0.9",
+    "rich>=13.0",
+    "icalendar>=5.0",
+    "python-dateutil>=2.8",
+    "python-dotenv>=1.0",
+    "python-json-logger>=2.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest",
-    "pytest-cov",
-    "ruff",
-    "mypy",
+    "pytest>=7",
+    "pytest-cov>=4",
+    "ruff>=0.1",
+    "mypy>=1.0",
 ]
 
 [project.scripts]

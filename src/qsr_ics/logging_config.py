@@ -14,7 +14,7 @@ def setup_logging() -> None:
     today = datetime.now().strftime("%Y-%m-%d")
     log_file = log_dir / f"{today}.jsonl"
 
-    formatter = jsonlogger.JsonFormatter(
+    formatter = jsonlogger.JsonFormatter(  # type: ignore[attr-defined]
         "%(asctime)s %(levelname)s %(message)s",
         datefmt="%Y-%m-%dT%H:%M:%S",
     )

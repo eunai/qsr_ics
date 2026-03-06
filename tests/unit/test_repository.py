@@ -218,3 +218,51 @@ def test_get_export_work_week_returns_full_address(
     week = repo.get_export_work_week(ww_id)
     assert week is not None
     assert week[8] == "The Coffee Bean\n333 S Alameda St\nLos Angeles, CA 90013"
+
+
+def test_list_employees_with_alias(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.save_work_week(sample_normalized_schedule)
+    repo.set_employee_alias_by_hash(sample_normalized_schedule.employee_hash, "jane")
+
+    rows = repo.list_employees_with_alias()
+    assert len(rows) == 1
+    assert rows[0][0] >= 1
+    assert rows[0][1] == sample_normalized_schedule.employee_display_name
+    assert rows[0][2] == "jane"
+
+
+def test_delete_location_cascades(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    ww_id = repo.save_work_week(sample_normalized_schedule)
+    locations = repo.list_locations()
+    loc_id = locations[0][0]
+
+    repo.delete_location(loc_id)
+
+    assert repo.list_locations() == []
+    cur = in_memory_db.execute("SELECT COUNT(*) FROM work_weeks")
+    assert cur.fetchone()[0] == 0
+    cur = in_memory_db.execute("SELECT COUNT(*) FROM shifts")
+    assert cur.fetchone()[0] == 0
+
+
+def test_delete_employee_cascades(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.save_work_week(sample_normalized_schedule)
+    employees = repo.list_employees()
+    emp_id = employees[0][0]
+
+    repo.delete_employee(emp_id)
+
+    assert repo.list_employees() == []
+    cur = in_memory_db.execute("SELECT COUNT(*) FROM work_weeks")
+    assert cur.fetchone()[0] == 0
+    cur = in_memory_db.execute("SELECT COUNT(*) FROM shifts")
+    assert cur.fetchone()[0] == 0
