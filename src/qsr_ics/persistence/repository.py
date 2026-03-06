@@ -5,7 +5,20 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from qsr_ics.models import NormalizedSchedule
+from qsr_ics.models import NormalizedSchedule, NormalizedShift
+
+
+def _shift_key(shift: NormalizedShift) -> tuple[str, str, str, str, str | None, str | None, bool]:
+    """Normalize a shift to a comparable tuple (for equality and diff)."""
+    return (
+        shift.shift_date.isoformat(),
+        shift.day_name,
+        shift.role_code,
+        shift.role_name,
+        shift.shift_start.isoformat() if shift.shift_start else None,
+        shift.shift_end.isoformat() if shift.shift_end else None,
+        shift.is_off,
+    )
 
 
 class ScheduleRepository:
@@ -106,10 +119,14 @@ class ScheduleRepository:
         )
         return cur.fetchall()
 
-    def save_work_week(self, schedule: NormalizedSchedule) -> int:
+    def save_work_week(self, schedule: NormalizedSchedule) -> tuple[int, bool, list[int], bool]:
         """Persist a full schedule with overwrite-on-conflict semantics.
 
-        Returns the work_week id.
+        When an existing week exists, compares shifts; skips write if identical.
+        Returns (work_week_id, was_updated, changed_row_indices, skipped_identical).
+        was_updated is True only when an existing week was overwritten with different data.
+        skipped_identical is True when an existing week was found and left unchanged.
+        changed_row_indices are 0-based row indices for UI highlighting (only when was_updated).
         """
         employee_id = self.upsert_employee(schedule.employee_display_name, schedule.employee_hash)
         location_id = self.upsert_location(schedule.location_code, schedule.building_nickname)
@@ -122,10 +139,28 @@ class ScheduleRepository:
             (employee_id, week_start_iso, week_end_iso),
         )
         existing = cur.fetchone()
+        new_keys = [_shift_key(s) for s in schedule.shifts]
+
         if existing is not None:
-            old_ww_id = existing[0]
+            old_ww_id = int(existing[0])
+            existing_rows = self.get_shifts_for_work_week(old_ww_id)
+            existing_tuples = [
+                (r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7])) for r in existing_rows
+            ]
+            if len(existing_tuples) == len(new_keys) and existing_tuples == new_keys:
+                self._conn.commit()
+                return (old_ww_id, False, [], True)
+
+            if len(existing_tuples) != len(new_keys):
+                changed_indices = list(range(len(schedule.shifts)))
+            else:
+                changed_indices = [
+                    i for i in range(len(new_keys)) if existing_tuples[i] != new_keys[i]
+                ]
             self._conn.execute("DELETE FROM shifts WHERE work_week_id = ?", (old_ww_id,))
             self._conn.execute("DELETE FROM work_weeks WHERE id = ?", (old_ww_id,))
+        else:
+            changed_indices = []
 
         cur = self._conn.execute(
             """INSERT INTO work_weeks
@@ -154,7 +189,8 @@ class ScheduleRepository:
             )
 
         self._conn.commit()
-        return ww_id
+        was_updated = existing is not None
+        return (ww_id, was_updated, changed_indices, False)
 
     def list_employees(self) -> list[tuple[int, str, str]]:
         """Return all employees as (id, display_name, hash)."""
@@ -249,9 +285,7 @@ class ScheduleRepository:
 
     def delete_location(self, location_id: int) -> None:
         """Delete a location and all dependent work_weeks and shifts."""
-        cur = self._conn.execute(
-            "SELECT id FROM work_weeks WHERE location_id = ?", (location_id,)
-        )
+        cur = self._conn.execute("SELECT id FROM work_weeks WHERE location_id = ?", (location_id,))
         ww_ids = [int(row[0]) for row in cur.fetchall()]
         for ww_id in ww_ids:
             self._conn.execute("DELETE FROM shifts WHERE work_week_id = ?", (ww_id,))
@@ -266,9 +300,7 @@ class ScheduleRepository:
 
     def delete_employee(self, employee_id: int) -> None:
         """Delete an employee and all dependent work_weeks and shifts."""
-        cur = self._conn.execute(
-            "SELECT id FROM work_weeks WHERE employee_id = ?", (employee_id,)
-        )
+        cur = self._conn.execute("SELECT id FROM work_weeks WHERE employee_id = ?", (employee_id,))
         ww_ids = [int(row[0]) for row in cur.fetchall()]
         for ww_id in ww_ids:
             self._conn.execute("DELETE FROM shifts WHERE work_week_id = ?", (ww_id,))

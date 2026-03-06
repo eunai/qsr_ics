@@ -60,15 +60,13 @@ def test_parse_eml_file_not_found(tmp_path: Path) -> None:
 
 def test_parse_eml_empty_body(tmp_path: Path) -> None:
     eml = tmp_path / "empty.eml"
-    eml.write_text(
-        "MIME-Version: 1.0\nContent-Type: text/html\n\n<html><body></body></html>"
-    )
+    eml.write_text("MIME-Version: 1.0\nContent-Type: text/html\n\n<html><body></body></html>")
     with pytest.raises(ValueError, match="Empty email body"):
         parse_eml(eml)
 
 
 def test_parse_eml_forwarded_email_extracts_name_and_schedule(tmp_path: Path) -> None:
-    """Forwarded QSR email: schedule block after 'Forwarded message'; name from line before header."""
+    """Forwarded QSR email: schedule after 'Forwarded message'; name from line before header."""
     body = """---------- Forwarded message ---------
 From: QSROnline.com Reporter <reporter@qsronline.com>
 Date: Tue, Feb 24, 2026 at 2:57 PM

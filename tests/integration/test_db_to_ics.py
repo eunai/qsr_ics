@@ -20,7 +20,7 @@ def test_db_to_ics(sample_eml_path: Path, in_memory_db: sqlite3.Connection, tmp_
     validated = validate_schedule(normalized)
 
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(validated)
+    ww_id, _, _, _ = repo.save_work_week(validated)
 
     output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
     assert output.name == "Jane_D_2026-02-16_2026-02-22.ics"
@@ -42,7 +42,7 @@ def test_db_to_ics_with_alias(
     validated = validate_schedule(normalized)
 
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(validated)
+    ww_id, _, _, _ = repo.save_work_week(validated)
 
     locations = repo.list_locations()
     repo.set_location_alias(locations[0][0], "Work @ Little Tokyo")

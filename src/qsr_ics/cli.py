@@ -69,16 +69,17 @@ class _SequentialEmlGroup(TyperGroup):
             return super().parse_args(ctx, args)
 
         rewritten_args = (
-            args[:first_value_index]
-            + [_MULTI_EML_SEPARATOR.join(eml_tokens)]
-            + args[idx:]
+            args[:first_value_index] + [_MULTI_EML_SEPARATOR.join(eml_tokens)] + args[idx:]
         )
         return super().parse_args(ctx, rewritten_args)
 
 
 app = typer.Typer(
     name="qsr_ics",
-    help="QSR schedule .eml → weekly .ics calendar files. Confirmations: (Y/n/a) — Y=yes, n=no, a=yes to all remaining; Enter = default.",
+    help=(
+        "QSR schedule .eml → weekly .ics calendar files. "
+        "Confirmations: (Y/n/a) — Y=yes, n=no, a=yes to all; Enter = default."
+    ),
     add_completion=False,
     cls=_SequentialEmlGroup,
     context_settings={"allow_extra_args": True},
@@ -104,11 +105,15 @@ class _BatchPromptState:
 
 def _read_yna_prompt(prompt_message: str, default: str = "y") -> str:
     """Read a y/n/a confirmation; return "y", "n", or "a". Empty input → default."""
-    raw: str = typer.prompt(
-        prompt_message + _YNA_SUFFIX,
-        default=default,
-        show_default=False,
-    ).strip().lower()
+    raw: str = (
+        typer.prompt(
+            prompt_message + _YNA_SUFFIX,
+            default=default,
+            show_default=False,
+        )
+        .strip()
+        .lower()
+    )
     if not raw:
         return default
     first = raw[0]
@@ -197,9 +202,7 @@ def _maybe_enrich_location(
         if choice == "n":
             return
 
-    console.print(
-        "Line 1: Venue (optional). Then address lines. Empty line to finish."
-    )
+    console.print("Line 1: Venue (optional). Then address lines. Empty line to finish.")
     lines: list[str] = []
     while True:
         try:
@@ -259,11 +262,7 @@ def _maybe_offer_alias(
 
     locations = repo.list_locations()
     loc = next(
-        (
-            row
-            for row in locations
-            if row[1] == location_code and row[2] == building_nickname
-        ),
+        (row for row in locations if row[1] == location_code and row[2] == building_nickname),
         None,
     )
     if loc is not None:
@@ -323,9 +322,7 @@ def _maybe_offer_export(
                 new_employee_alias = typer.prompt("Employee alias").strip()
                 if new_employee_alias:
                     repo.set_employee_alias_by_hash(employee_hash, new_employee_alias)
-                    console.print(
-                        f"[green]Employee alias set:[/green] {new_employee_alias}"
-                    )
+                    console.print(f"[green]Employee alias set:[/green] {new_employee_alias}")
 
     stored_dir = get_export_output_dir()
     if stored_dir is not None:
@@ -335,9 +332,7 @@ def _maybe_offer_export(
             default_dir = eml_path.parent.parent / "export"
         else:
             default_dir = Path.cwd() / "export"
-        output_input = typer.prompt(
-            "Output directory", default=str(default_dir)
-        ).strip()
+        output_input = typer.prompt("Output directory", default=str(default_dir)).strip()
         output_dir = Path(output_input)
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -397,7 +392,7 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
     conn = init_db(str(db_path))
     try:
         repo = ScheduleRepository(conn)
-        ww_id = repo.save_work_week(validated)
+        ww_id, was_updated, changed_row_indices, skipped_identical = repo.save_work_week(validated)
 
         logger.info(
             "persistence complete",
@@ -405,12 +400,23 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
                 "stage": "persistence",
                 "employee_hash": validated.employee_hash,
                 "week_start": str(validated.week_start),
-                "status": "saved",
+                "status": (
+                    "updated" if was_updated else "saved" if not skipped_identical else "unchanged"
+                ),
             },
         )
 
-        display_schedule(console, validated)
-        console.print("[green]Schedule saved successfully.[/green]")
+        display_schedule(
+            console,
+            validated,
+            changed_row_indices=changed_row_indices if was_updated else None,
+        )
+        if skipped_identical:
+            console.print("[dim]Schedule unchanged (identical).[/dim]")
+        elif was_updated:
+            console.print("[green]Schedule updated (changes highlighted).[/green]")
+        else:
+            console.print("[green]Schedule saved successfully.[/green]")
         _maybe_enrich_location(repo, ww_id, batch)
         _maybe_offer_alias(repo, ww_id, batch)
         _maybe_offer_export(repo, ww_id, eml_path, batch)
@@ -748,16 +754,12 @@ def main(
 
     try:
         if eml is not None:
-            input_paths = [
-                *(Path(token) for token in eml.split(_MULTI_EML_SEPARATOR))
-            ]
+            input_paths = [*(Path(token) for token in eml.split(_MULTI_EML_SEPARATOR))]
             failed_count = _run_eml_inputs(input_paths)
             raise typer.Exit(1 if failed_count > 0 else 0)
 
         if ctx.args:
-            console.print(
-                "[red]Unexpected arguments. Use --eml <path> [more .eml paths].[/red]"
-            )
+            console.print("[red]Unexpected arguments. Use --eml <path> [more .eml paths].[/red]")
             raise typer.Exit(2)
 
         _run_main_menu()

@@ -15,7 +15,8 @@ def _run_pipeline(eml_path: Path, conn: sqlite3.Connection) -> int:
     normalized = normalize_schedule(raw)
     validated = validate_schedule(normalized)
     repo = ScheduleRepository(conn)
-    return repo.save_work_week(validated)
+    ww_id, _, _, _ = repo.save_work_week(validated)
+    return ww_id
 
 
 def test_eml_to_db_pipeline(sample_eml_path: Path, in_memory_db: sqlite3.Connection) -> None:
@@ -37,21 +38,18 @@ def test_eml_to_db_pipeline(sample_eml_path: Path, in_memory_db: sqlite3.Connect
     assert len(off_shifts) == 3
 
 
-def test_overwrite_replaces_shifts(
+def test_overwrite_identical_skips_write(
     sample_eml_path: Path, in_memory_db: sqlite3.Connection
 ) -> None:
-    """Ingesting the same EML twice overwrites without duplicates."""
+    """Ingesting the same EML twice leaves one work_week unchanged (no rewrite)."""
     ww_id1 = _run_pipeline(sample_eml_path, in_memory_db)
     ww_id2 = _run_pipeline(sample_eml_path, in_memory_db)
 
-    assert ww_id2 != ww_id1
+    assert ww_id2 == ww_id1
 
     repo = ScheduleRepository(in_memory_db)
-    old = repo.get_shifts_for_work_week(ww_id1)
-    assert len(old) == 0
-
-    new = repo.get_shifts_for_work_week(ww_id2)
-    assert len(new) == 7
+    shifts = repo.get_shifts_for_work_week(ww_id1)
+    assert len(shifts) == 7
 
     cur = in_memory_db.execute("SELECT COUNT(*) FROM work_weeks")
     assert cur.fetchone()[0] == 1

@@ -64,7 +64,7 @@ def _extract_body(msg: email.message.EmailMessage) -> str:
 
 
 def _find_employee_name_before_header(lines: list[str], header_idx: int) -> str:
-    """Return the employee name from the last non-empty line before header_idx that looks like a name."""
+    """Return employee name from last non-empty line before header_idx that looks like a name."""
     for i in range(header_idx - 1, -1, -1):
         line = lines[i].strip()
         if not line:
@@ -143,10 +143,15 @@ def _parse_day_blocks(lines: list[str]) -> list[RawShift]:
         i += 1
 
         if i < len(lines) and lines[i].upper() == "OFF":
-            shifts.append(RawShift(
-                day_name=day_name, date_str=date_str,
-                role_line=None, time_line=None, is_off=True,
-            ))
+            shifts.append(
+                RawShift(
+                    day_name=day_name,
+                    date_str=date_str,
+                    role_line=None,
+                    time_line=None,
+                    is_off=True,
+                )
+            )
             i += 1
             continue
 
@@ -159,9 +164,14 @@ def _parse_day_blocks(lines: list[str]) -> list[RawShift]:
             time_line = lines[i]
             i += 1
 
-        shifts.append(RawShift(
-            day_name=day_name, date_str=date_str,
-            role_line=role_line, time_line=time_line, is_off=False,
-        ))
+        shifts.append(
+            RawShift(
+                day_name=day_name,
+                date_str=date_str,
+                role_line=role_line,
+                time_line=time_line,
+                is_off=False,
+            )
+        )
 
     return shifts

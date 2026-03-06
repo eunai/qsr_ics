@@ -9,13 +9,17 @@ from __future__ import annotations
 # Shift type keys for row styling. OFF = rest; WORK = default for scheduled shifts.
 SHIFT_TYPE_OFF = "off"
 SHIFT_TYPE_WORK = "work"
+# Row was updated this session (overwrite with changes).
+SHIFT_TYPE_UPDATED = "updated"
 
 # Pastel text styles (foreground only; no background fills).
 # OFF: green-based pastel to convey rest/freedom; WORK: soft blue-neutral.
+# UPDATED: yellow background to indicate changed row (no persistent history).
 # Low saturation, high brightness to avoid neon and reduce visual strain.
 SHIFT_ROW_STYLES: dict[str, str] = {
     SHIFT_TYPE_OFF: "bold rgb(96,152,112)",  # pastel green text
-    SHIFT_TYPE_WORK: "rgb(102,128,176)",     # pastel blue-grey text
+    SHIFT_TYPE_WORK: "rgb(102,128,176)",  # pastel blue-grey text
+    SHIFT_TYPE_UPDATED: "on #e9d4a6",  # yellow highlight for updated rows
 }
 
 

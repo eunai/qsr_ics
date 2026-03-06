@@ -7,11 +7,23 @@ from rich.prompt import IntPrompt
 from rich.table import Table
 
 from qsr_ics.models import NormalizedSchedule
-from qsr_ics.presentation.table_styles import get_shift_row_style
+from qsr_ics.presentation.table_styles import (
+    SHIFT_ROW_STYLES,
+    SHIFT_TYPE_UPDATED,
+    get_shift_row_style,
+)
 
 
-def display_schedule(console: Console, schedule: NormalizedSchedule) -> None:
-    """Render a NormalizedSchedule as a Rich table."""
+def display_schedule(
+    console: Console,
+    schedule: NormalizedSchedule,
+    changed_row_indices: list[int] | None = None,
+) -> None:
+    """Render a NormalizedSchedule as a Rich table.
+
+    When changed_row_indices is provided, those rows are styled with the updated
+    highlight (e.g. yellow #e9d4a6) to indicate they changed in this session.
+    """
     title = (
         f"{schedule.location_code} {schedule.building_nickname}  |  "
         f"{schedule.employee_display_name}  |  "
@@ -25,11 +37,19 @@ def display_schedule(console: Console, schedule: NormalizedSchedule) -> None:
     table.add_column("Start")
     table.add_column("End")
 
-    for shift in schedule.shifts:
-        row_style = get_shift_row_style(shift.is_off, shift.role_code)
+    updated_set = set(changed_row_indices or [])
+    for idx, shift in enumerate(schedule.shifts):
+        if idx in updated_set:
+            row_style = SHIFT_ROW_STYLES[SHIFT_TYPE_UPDATED]
+        else:
+            row_style = get_shift_row_style(shift.is_off, shift.role_code)
         if shift.is_off:
             table.add_row(
-                shift.day_name, str(shift.shift_date), "OFF", "", "",
+                shift.day_name,
+                str(shift.shift_date),
+                "OFF",
+                "",
+                "",
                 style=row_style,
             )
         else:

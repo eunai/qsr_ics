@@ -8,13 +8,9 @@ from datetime import date, datetime, time
 
 from qsr_ics.models import NormalizedSchedule, NormalizedShift, RawSchedule, RawShift
 
-_HEADER_PATTERN = re.compile(
-    r"^(\d+)\s+(.+?)\s*-\s*.+?Schedule for [Ww]ork [Ww]eek"
-)
+_HEADER_PATTERN = re.compile(r"^(\d+)\s+(.+?)\s*-\s*.+?Schedule for [Ww]ork [Ww]eek")
 _ROLE_PATTERN = re.compile(r"^(\d+)\s+(.+)$")
-_TIME_RANGE_PATTERN = re.compile(
-    r"^(\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(\d{1,2}:\d{2}\s*[AP]M)$"
-)
+_TIME_RANGE_PATTERN = re.compile(r"^(\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(\d{1,2}:\d{2}\s*[AP]M)$")
 
 
 def build_employee_hash(full_name: str) -> str:

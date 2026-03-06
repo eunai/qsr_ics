@@ -28,6 +28,66 @@ def test_empty_display_name(sample_normalized_schedule: NormalizedSchedule) -> N
         validate_schedule(bad)
 
 
+def test_empty_location_code(sample_normalized_schedule: NormalizedSchedule) -> None:
+    bad = NormalizedSchedule(
+        employee_display_name=sample_normalized_schedule.employee_display_name,
+        employee_hash=sample_normalized_schedule.employee_hash,
+        location_code="",
+        building_nickname=sample_normalized_schedule.building_nickname,
+        week_start=sample_normalized_schedule.week_start,
+        week_end=sample_normalized_schedule.week_end,
+        total_hours=sample_normalized_schedule.total_hours,
+        shifts=list(sample_normalized_schedule.shifts),
+    )
+    with pytest.raises(ValidationError, match="location_code"):
+        validate_schedule(bad)
+
+
+def test_empty_building_nickname(sample_normalized_schedule: NormalizedSchedule) -> None:
+    bad = NormalizedSchedule(
+        employee_display_name=sample_normalized_schedule.employee_display_name,
+        employee_hash=sample_normalized_schedule.employee_hash,
+        location_code=sample_normalized_schedule.location_code,
+        building_nickname="",
+        week_start=sample_normalized_schedule.week_start,
+        week_end=sample_normalized_schedule.week_end,
+        total_hours=sample_normalized_schedule.total_hours,
+        shifts=list(sample_normalized_schedule.shifts),
+    )
+    with pytest.raises(ValidationError, match="building_nickname"):
+        validate_schedule(bad)
+
+
+def test_week_end_not_sunday(sample_normalized_schedule: NormalizedSchedule) -> None:
+    bad = NormalizedSchedule(
+        employee_display_name=sample_normalized_schedule.employee_display_name,
+        employee_hash=sample_normalized_schedule.employee_hash,
+        location_code=sample_normalized_schedule.location_code,
+        building_nickname=sample_normalized_schedule.building_nickname,
+        week_start=sample_normalized_schedule.week_start,
+        week_end=date(2026, 2, 20),  # Friday
+        total_hours=sample_normalized_schedule.total_hours,
+        shifts=list(sample_normalized_schedule.shifts),
+    )
+    with pytest.raises(ValidationError, match="Sunday"):
+        validate_schedule(bad)
+
+
+def test_total_hours_negative(sample_normalized_schedule: NormalizedSchedule) -> None:
+    bad = NormalizedSchedule(
+        employee_display_name=sample_normalized_schedule.employee_display_name,
+        employee_hash=sample_normalized_schedule.employee_hash,
+        location_code=sample_normalized_schedule.location_code,
+        building_nickname=sample_normalized_schedule.building_nickname,
+        week_start=sample_normalized_schedule.week_start,
+        week_end=sample_normalized_schedule.week_end,
+        total_hours=-1.0,
+        shifts=list(sample_normalized_schedule.shifts),
+    )
+    with pytest.raises(ValidationError, match="total_hours"):
+        validate_schedule(bad)
+
+
 def test_bad_hash(sample_normalized_schedule: NormalizedSchedule) -> None:
     bad = NormalizedSchedule(
         employee_display_name=sample_normalized_schedule.employee_display_name,

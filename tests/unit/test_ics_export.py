@@ -14,7 +14,8 @@ from qsr_ics.persistence.repository import ScheduleRepository
 
 def _save_schedule(conn: sqlite3.Connection, schedule: NormalizedSchedule) -> int:
     repo = ScheduleRepository(conn)
-    return repo.save_work_week(schedule)
+    ww_id, _, _, _ = repo.save_work_week(schedule)
+    return ww_id
 
 
 def test_build_deterministic_uid_is_stable() -> None:

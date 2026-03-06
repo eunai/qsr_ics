@@ -39,6 +39,21 @@ def test_display_schedule_shows_times(
     assert "08:00 AM" in output
 
 
+def test_display_schedule_with_changed_row_indices(
+    sample_normalized_schedule: NormalizedSchedule,
+) -> None:
+    """Rows in changed_row_indices use updated highlight style."""
+    console, buf = _make_console()
+    display_schedule(
+        console,
+        sample_normalized_schedule,
+        changed_row_indices=[0, 2],
+    )
+    output = buf.getvalue()
+    assert "Monday" in output
+    assert "Wednesday" in output
+
+
 def test_display_shifts_from_db() -> None:
     console, buf = _make_console()
     shifts = [

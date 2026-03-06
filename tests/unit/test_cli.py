@@ -55,7 +55,8 @@ def test_cli_flagless_view_schedule_choice() -> None:
     """Flagless: choose View schedule (3) then Quit (4) hits interactive path."""
     result = runner.invoke(app, [], input="3\n4\n")
     assert result.exit_code == 0
-    assert "employee" in result.output.lower() or "schedule" in result.output.lower() or "Management menu" in result.output
+    out = result.output.lower()
+    assert "employee" in out or "schedule" in out or "management menu" in out
 
 
 def test_cli_flagless_locations_change_alias() -> None:
@@ -119,6 +120,15 @@ def test_cli_run_with_valid_eml() -> None:
     assert "saved" in result.output.lower() or "Schedule" in result.output
 
 
+def test_cli_run_with_same_eml_twice_shows_unchanged() -> None:
+    """Running --eml twice with same file: first save, second shows unchanged (identical)."""
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    input_lines = "n\nn\nn\n\n" * 2
+    result = runner.invoke(app, ["--eml", str(eml_path), str(eml_path)], input=input_lines)
+    assert result.exit_code == 0
+    assert "unchanged" in result.output.lower() or "identical" in result.output.lower()
+
+
 def test_cli_run_with_multiple_eml_files_sequentially(
     monkeypatch: typing.Any, tmp_path: Path
 ) -> None:
@@ -161,9 +171,7 @@ def test_cli_run_with_multiple_eml_files_isolates_failures(
     assert calls == [first_eml, second_eml]
 
 
-def test_cli_failure_logging_redacts_eml_path(
-    monkeypatch: typing.Any, tmp_path: Path
-) -> None:
+def test_cli_failure_logging_redacts_eml_path(monkeypatch: typing.Any, tmp_path: Path) -> None:
     """Failed per-file processing logs source_ref, not the raw source path."""
     first_eml = tmp_path / "francis_private_schedule.eml"
     first_eml.write_text("", encoding="utf-8")
@@ -356,9 +364,7 @@ def test_cli_eml_wizard_offers_alias_prompt() -> None:
 
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
     # Location (n), alias (y), My Coffee Shop, export (n), output dir (Enter)
-    result = runner.invoke(
-        app, ["--eml", str(eml_path)], input="n\ny\nMy Coffee Shop\nn\n\n"
-    )
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\ny\nMy Coffee Shop\nn\n\n")
     assert result.exit_code == 0
     assert "alias" in result.output.lower()
     assert "My Coffee Shop" in result.output
@@ -523,9 +529,7 @@ def test_read_yna_prompt_parsing(monkeypatch: typing.Any) -> None:
         assert _read_yna_prompt("Test?", default="y") == expected
 
 
-def test_cli_export_uses_stored_dir_when_valid(
-    monkeypatch: typing.Any, tmp_path: Path
-) -> None:
+def test_cli_export_uses_stored_dir_when_valid(monkeypatch: typing.Any, tmp_path: Path) -> None:
     """When get_export_output_dir returns a valid path, output dir is not prompted."""
     stored = tmp_path / "stored_export"
     stored.mkdir(parents=True, exist_ok=True)

@@ -59,29 +59,66 @@ def test_save_work_week(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(sample_normalized_schedule)
+    ww_id, was_updated, changed, skipped = repo.save_work_week(sample_normalized_schedule)
     assert ww_id >= 1
+    assert was_updated is False
+    assert changed == []
+    assert skipped is False
 
     shifts = repo.get_shifts_for_work_week(ww_id)
     assert len(shifts) == 7
 
 
-def test_overwrite_policy(
+def test_overwrite_identical_week_skips_write(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
+    """Saving the same schedule again returns same id and does not rewrite."""
     repo = ScheduleRepository(in_memory_db)
-    ww_id1 = repo.save_work_week(sample_normalized_schedule)
+    ww_id1, _, _, _ = repo.save_work_week(sample_normalized_schedule)
     shifts1 = repo.get_shifts_for_work_week(ww_id1)
     assert len(shifts1) == 7
 
-    ww_id2 = repo.save_work_week(sample_normalized_schedule)
+    ww_id2, was_updated, changed, skipped = repo.save_work_week(sample_normalized_schedule)
+    assert ww_id2 == ww_id1
+    assert was_updated is False
+    assert changed == []
+    assert skipped is True
+
+    shifts2 = repo.get_shifts_for_work_week(ww_id2)
+    assert len(shifts2) == 7
+    cur = in_memory_db.execute("SELECT COUNT(*) FROM work_weeks")
+    assert cur.fetchone()[0] == 1
+
+
+def test_overwrite_policy_when_different(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    """Overwriting with different shifts replaces week and returns updated + changed indices."""
+    from dataclasses import replace
+    from datetime import time
+
+    repo = ScheduleRepository(in_memory_db)
+    ww_id1, _, _, _ = repo.save_work_week(sample_normalized_schedule)
+    shifts1 = repo.get_shifts_for_work_week(ww_id1)
+    assert len(shifts1) == 7
+
+    # Change one shift (e.g. different start time)
+    modified_shifts = list(sample_normalized_schedule.shifts)
+    modified_shifts[0] = replace(
+        modified_shifts[0],
+        shift_start=time(10, 0),
+        shift_end=time(18, 0),
+    )
+    modified_schedule = replace(
+        sample_normalized_schedule,
+        shifts=modified_shifts,
+    )
+    ww_id2, was_updated, changed, skipped = repo.save_work_week(modified_schedule)
     assert ww_id2 != ww_id1
-
-    old_shifts = repo.get_shifts_for_work_week(ww_id1)
-    assert len(old_shifts) == 0
-
-    new_shifts = repo.get_shifts_for_work_week(ww_id2)
-    assert len(new_shifts) == 7
+    assert was_updated is True
+    assert skipped is False
+    assert 0 in changed
+    assert len(repo.get_shifts_for_work_week(ww_id2)) == 7
 
     cur = in_memory_db.execute("SELECT COUNT(*) FROM work_weeks")
     assert cur.fetchone()[0] == 1
@@ -118,7 +155,7 @@ def test_export_queries_return_week_and_shift_data(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(sample_normalized_schedule)
+    ww_id, _, _, _ = repo.save_work_week(sample_normalized_schedule)
 
     assert repo.can_offer_export() is True
     week = repo.get_export_work_week(ww_id)
@@ -167,7 +204,7 @@ def test_export_work_week_includes_alias(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(sample_normalized_schedule)
+    ww_id, _, _, _ = repo.save_work_week(sample_normalized_schedule)
 
     locations = repo.list_locations()
     loc_id = locations[0][0]
@@ -186,20 +223,19 @@ def test_set_location_full_address(
     repo.upsert_location("333", "Alameda")
     repo.set_location_full_address("333", "Alameda", "123 Main St\nLos Angeles, CA 90001")
 
-    week_meta = repo.get_export_work_week(
-        repo.save_work_week(
-            NormalizedSchedule(
-                employee_display_name="Jane D",
-                employee_hash="a" * 64,
-                location_code="333",
-                building_nickname="Alameda",
-                week_start=sample_normalized_schedule.week_start,
-                week_end=sample_normalized_schedule.week_end,
-                total_hours=32.0,
-                shifts=sample_normalized_schedule.shifts,
-            )
+    ww_id, _, _, _ = repo.save_work_week(
+        NormalizedSchedule(
+            employee_display_name="Jane D",
+            employee_hash="a" * 64,
+            location_code="333",
+            building_nickname="Alameda",
+            week_start=sample_normalized_schedule.week_start,
+            week_end=sample_normalized_schedule.week_end,
+            total_hours=32.0,
+            shifts=sample_normalized_schedule.shifts,
         )
     )
+    week_meta = repo.get_export_work_week(ww_id)
     assert week_meta is not None
     assert week_meta[8] == "123 Main St\nLos Angeles, CA 90001"
 
@@ -208,7 +244,7 @@ def test_get_export_work_week_returns_full_address(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(sample_normalized_schedule)
+    ww_id, _, _, _ = repo.save_work_week(sample_normalized_schedule)
     repo.set_location_full_address(
         sample_normalized_schedule.location_code,
         sample_normalized_schedule.building_nickname,
@@ -238,7 +274,7 @@ def test_delete_location_cascades(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     repo = ScheduleRepository(in_memory_db)
-    ww_id = repo.save_work_week(sample_normalized_schedule)
+    repo.save_work_week(sample_normalized_schedule)
     locations = repo.list_locations()
     loc_id = locations[0][0]
 
