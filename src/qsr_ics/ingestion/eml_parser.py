@@ -23,6 +23,9 @@ _HEADER_PATTERN = re.compile(
 )
 _TOTAL_HOURS_PATTERN = re.compile(r"^Total Hours:\s*([\d.]+)$")
 
+# Line that looks like a forwarding artifact (not an employee name)
+_FORWARD_ARTIFACT = re.compile(r"^(----------|Forwarded|From:|Date:|Subject:|To:)", re.IGNORECASE)
+
 
 def _strip_html(html: str) -> list[str]:
     """Convert HTML body to lines of text by splitting on <br> tags."""
@@ -60,44 +63,60 @@ def _extract_body(msg: email.message.EmailMessage) -> str:
     return content
 
 
+def _find_employee_name_before_header(lines: list[str], header_idx: int) -> str:
+    """Return the employee name from the last non-empty line before header_idx that looks like a name."""
+    for i in range(header_idx - 1, -1, -1):
+        line = lines[i].strip()
+        if not line:
+            continue
+        if _FORWARD_ARTIFACT.match(line):
+            continue
+        if len(line) > 120:
+            continue
+        return line.rstrip(",").strip()
+    raise ValueError("Could not extract employee name before schedule header.")
+
+
 def _parse_lines(lines: list[str]) -> RawSchedule:
-    """Extract schedule fields from the text lines of the email body."""
+    """Extract schedule fields from the text lines of the email body.
+
+    Supports both original QSR emails (first line = name) and forwarded emails
+    (schedule block appears after "Forwarded message" etc.). Locates the schedule
+    by the location/work-week header, then takes the employee name from the line
+    immediately before that header.
+    """
     if not lines:
         raise ValueError("Empty email body.")
 
-    employee_full_name = lines[0].rstrip(",").strip()
+    header_idx: int | None = None
+    for i, line in enumerate(lines):
+        if _HEADER_PATTERN.match(line):
+            header_idx = i
+            break
+    if header_idx is None:
+        raise ValueError("Could not extract week start/end dates from email body.")
+
+    header_match = _HEADER_PATTERN.match(lines[header_idx])
+    assert header_match is not None
+    location_header = lines[header_idx]
+    week_start_str = header_match.group(3)
+    week_end_str = header_match.group(4)
+
+    employee_full_name = _find_employee_name_before_header(lines, header_idx)
     if not employee_full_name:
-        raise ValueError("Could not extract employee name from first line.")
+        raise ValueError("Could not extract employee name from email body.")
 
-    location_header = ""
-    week_start_str = ""
-    week_end_str = ""
     total_hours_str = "0"
-
-    idx = 1
-    while idx < len(lines):
-        header_match = _HEADER_PATTERN.match(lines[idx])
-        if header_match:
-            location_header = lines[idx]
-            week_start_str = header_match.group(3)
-            week_end_str = header_match.group(4)
-            idx += 1
-            continue
-
-        hours_match = _TOTAL_HOURS_PATTERN.match(lines[idx])
+    day_start_idx = header_idx + 1
+    while day_start_idx < len(lines):
+        if _DAY_PATTERN.match(lines[day_start_idx]):
+            break
+        hours_match = _TOTAL_HOURS_PATTERN.match(lines[day_start_idx])
         if hours_match:
             total_hours_str = hours_match.group(1)
-            idx += 1
-            continue
+        day_start_idx += 1
 
-        if _DAY_PATTERN.match(lines[idx]):
-            break
-        idx += 1
-
-    shifts = _parse_day_blocks(lines[idx:])
-
-    if not week_start_str or not week_end_str:
-        raise ValueError("Could not extract week start/end dates from email body.")
+    shifts = _parse_day_blocks(lines[day_start_idx:])
 
     return RawSchedule(
         employee_full_name=employee_full_name,

@@ -78,7 +78,7 @@ class _SequentialEmlGroup(TyperGroup):
 
 app = typer.Typer(
     name="qsr_ics",
-    help="QSR schedule .eml → weekly .ics calendar files.",
+    help="QSR schedule .eml → weekly .ics calendar files. Confirmations: (Y/n/a) — Y=yes, n=no, a=yes to all remaining; Enter = default.",
     add_completion=False,
     cls=_SequentialEmlGroup,
     context_settings={"allow_extra_args": True},
@@ -89,7 +89,7 @@ app.add_typer(alias_app, name="alias")
 console = Console()
 logger = logging.getLogger("qsr_ics")
 
-_YNA_SUFFIX = " y/n/a [y]: "
+_YNA_SUFFIX = " (Y/n/a)"
 
 
 @dataclass
@@ -104,7 +104,11 @@ class _BatchPromptState:
 
 def _read_yna_prompt(prompt_message: str, default: str = "y") -> str:
     """Read a y/n/a confirmation; return "y", "n", or "a". Empty input → default."""
-    raw: str = typer.prompt(prompt_message + _YNA_SUFFIX, default=default).strip().lower()
+    raw: str = typer.prompt(
+        prompt_message + _YNA_SUFFIX,
+        default=default,
+        show_default=False,
+    ).strip().lower()
     if not raw:
         return default
     first = raw[0]
@@ -159,7 +163,7 @@ def _maybe_enrich_location(
     work_week_id: int,
     batch: _BatchPromptState,
 ) -> None:
-    """Prompt to add full address when none is stored. Uses y/n/a [y]; "a" = skip for rest."""
+    """Prompt to add full address when none is stored. Uses (Y/n/a); "a" = skip for rest."""
     meta = repo.get_export_work_week(work_week_id)
     if meta is None:
         return
@@ -273,7 +277,7 @@ def _maybe_offer_export(
     eml_path: Path | None,
     batch: _BatchPromptState,
 ) -> None:
-    """Offer ICS export when DB has data. Uses y/n/a [y]; "a" = export all remaining."""
+    """Offer ICS export when DB has data. Uses (Y/n/a); "a" = export all remaining."""
     if not repo.can_offer_export():
         return
 
@@ -511,31 +515,29 @@ def _run_locations_management() -> None:
                 console.print("[dim]No locations in database yet.[/dim]")
                 return
             table = Table(title="Locations", show_lines=True)
-            table.add_column("ID", justify="right", style="cyan")
+            table.add_column("#", justify="right", style="cyan")
+            table.add_column("ID", justify="right")
             table.add_column("Location")
             table.add_column("Alias")
-            for loc_id, code, building, alias in locations:
+            for num, (loc_id, code, building, alias) in enumerate(locations, 1):
                 location_label = f"{code} - {building}"
                 alias_cell = alias if alias else "[dim]—[/dim]"
-                table.add_row(str(loc_id), location_label, alias_cell)
+                table.add_row(str(num), str(loc_id), location_label, alias_cell)
             console.print(table)
             try:
-                loc_id_choice = IntPrompt.ask(
-                    "Location ID (0 = back to menu)",
+                choice = IntPrompt.ask(
+                    "Select # (0 = back to menu)",
                     default=0,
                     console=console,
                 )
             except (KeyboardInterrupt, EOFError):
                 return
-            if loc_id_choice == 0:
+            if choice == 0:
                 return
-            loc_row = next(
-                (r for r in locations if r[0] == loc_id_choice),
-                None,
-            )
-            if loc_row is None:
-                console.print("[red]Invalid location ID.[/red]")
+            if choice < 1 or choice > len(locations):
+                console.print("[red]Invalid selection.[/red]")
                 continue
+            loc_row = locations[choice - 1]
             _loc_id, code, building, _alias = loc_row
             console.print("[bold]Actions:[/bold] 1 Change alias  2 Keep  3 Delete")
             try:
@@ -569,30 +571,28 @@ def _run_employees_management() -> None:
                 console.print("[dim]No employees in database yet.[/dim]")
                 return
             table = Table(title="Employees", show_lines=True)
-            table.add_column("ID", justify="right", style="cyan")
+            table.add_column("#", justify="right", style="cyan")
+            table.add_column("ID", justify="right")
             table.add_column("Employee name")
             table.add_column("Alias")
-            for emp_id, name, alias in employees:
+            for num, (emp_id, name, alias) in enumerate(employees, 1):
                 alias_cell = alias if alias else "[dim]—[/dim]"
-                table.add_row(str(emp_id), name, alias_cell)
+                table.add_row(str(num), str(emp_id), name, alias_cell)
             console.print(table)
             try:
-                emp_id_choice = IntPrompt.ask(
-                    "Employee ID (0 = back to menu)",
+                choice = IntPrompt.ask(
+                    "Select # (0 = back to menu)",
                     default=0,
                     console=console,
                 )
             except (KeyboardInterrupt, EOFError):
                 return
-            if emp_id_choice == 0:
+            if choice == 0:
                 return
-            emp_row = next(
-                (r for r in employees if r[0] == emp_id_choice),
-                None,
-            )
-            if emp_row is None:
-                console.print("[red]Invalid employee ID.[/red]")
+            if choice < 1 or choice > len(employees):
+                console.print("[red]Invalid selection.[/red]")
                 continue
+            emp_row = employees[choice - 1]
             _emp_id, name, _alias = emp_row
             console.print("[bold]Actions:[/bold] 1 Change alias  2 Keep  3 Delete")
             try:

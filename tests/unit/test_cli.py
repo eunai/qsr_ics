@@ -40,7 +40,7 @@ def test_cli_flagless_locations_menu_shows_table() -> None:
     result = runner.invoke(app, [], input="1\n0\n4\n")
     assert result.exit_code == 0
     assert "Locations" in result.output
-    assert "back to menu" in result.output or "Location ID" in result.output
+    assert "back to menu" in result.output or "Select #" in result.output
 
 
 def test_cli_flagless_employees_menu_shows_table() -> None:
@@ -48,7 +48,7 @@ def test_cli_flagless_employees_menu_shows_table() -> None:
     result = runner.invoke(app, [], input="2\n0\n4\n")
     assert result.exit_code == 0
     assert "Employees" in result.output
-    assert "back to menu" in result.output or "Employee ID" in result.output
+    assert "back to menu" in result.output or "Select #" in result.output
 
 
 def test_cli_flagless_view_schedule_choice() -> None:
@@ -59,12 +59,12 @@ def test_cli_flagless_view_schedule_choice() -> None:
 
 
 def test_cli_flagless_locations_change_alias() -> None:
-    """Flagless: Locations menu, select location, change alias, then quit."""
-    loc_id = _ensure_location("555", "Downtown")
+    """Flagless: Locations menu, select #1, change alias, then quit."""
+    _ensure_location("555", "Downtown")
     result = runner.invoke(
         app,
         [],
-        input=f"1\n{loc_id}\n1\nNewLocationAlias\n0\n4\n",
+        input="1\n1\n1\nNewLocationAlias\n0\n4\n",
     )
     assert result.exit_code == 0
     assert "Alias updated" in result.output or "updated" in result.output.lower()
@@ -76,7 +76,7 @@ def test_cli_flagless_locations_change_alias() -> None:
 
 
 def test_cli_flagless_employees_change_alias() -> None:
-    """Flagless: add schedule, Employees menu, select employee, change alias, then quit."""
+    """Flagless: add schedule, Employees menu, select #1, change alias, then quit."""
     eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
     runner.invoke(app, ["--eml", str(eml_path)], input="n\nn\nn\n\n")
     conn = init_db(_cli_db_path())
@@ -84,11 +84,10 @@ def test_cli_flagless_employees_change_alias() -> None:
     employees = repo.list_employees_with_alias()
     conn.close()
     assert len(employees) >= 1
-    emp_id = employees[0][0]
     result = runner.invoke(
         app,
         [],
-        input=f"2\n{emp_id}\n1\njane_export\n0\n4\n",
+        input="2\n1\n1\njane_export\n0\n4\n",
     )
     assert result.exit_code == 0
     assert "Alias updated" in result.output or "updated" in result.output.lower()
@@ -558,3 +557,35 @@ def test_cli_export_uses_stored_dir_when_valid(
     assert result.exit_code == 0, result.output
     output_prompts = [p for p in prompted if "Output directory" in p]
     assert len(output_prompts) == 0, "Should not prompt for output dir when stored is set"
+
+
+def test_cli_employees_alias_set_does_not_affect_other_employee(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    """Setting alias for employee #1 does not change employee #2's alias."""
+    db_path = tmp_path / "data" / "test.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("qsr_ics.config.DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+
+    conn = init_db(str(db_path))
+    repo = ScheduleRepository(conn)
+    repo.upsert_employee("Jane D", "aa" * 32, None)
+    repo.upsert_employee("Francisco S", "bb" * 32, None)
+    conn.commit()
+    conn.close()
+
+    result = runner.invoke(
+        app,
+        [],
+        input="2\n1\n1\nfirst_alias\n0\n4\n",
+    )
+    assert result.exit_code == 0
+
+    conn = init_db(str(db_path))
+    repo = ScheduleRepository(conn)
+    employees = repo.list_employees_with_alias()
+    conn.close()
+    assert len(employees) == 2, "expected exactly 2 employees"
+    assert employees[0][2] == "first_alias", "row #1 should have the new alias"
+    assert employees[1][2] is None, "row #2 alias should be unchanged"

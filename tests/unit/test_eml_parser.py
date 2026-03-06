@@ -65,3 +65,74 @@ def test_parse_eml_empty_body(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="Empty email body"):
         parse_eml(eml)
+
+
+def test_parse_eml_forwarded_email_extracts_name_and_schedule(tmp_path: Path) -> None:
+    """Forwarded QSR email: schedule block after 'Forwarded message'; name from line before header."""
+    body = """---------- Forwarded message ---------
+From: QSROnline.com Reporter <reporter@qsronline.com>
+Date: Tue, Feb 24, 2026 at 2:57 PM
+Subject: 333 Alameda - Alameda Schedule for Work Week 03/02/26 to 03/08/26
+To: <dmitry.z1998@gmail.com>
+
+Dmitry Zaripov,
+
+333 Alameda - Alameda Schedule for work week 03/02/26 to 03/08/26:
+[as of 02/24/26 04:52 PM]
+Total Hours: 23.00
+
+Monday 03/02
+   200 Hourly  Barista
+   08:30 AM-12:30 PM
+
+Tuesday 03/03
+   OFF
+
+Wednesday 03/04
+   OFF
+
+Thursday 03/05
+   200 Hourly  Barista
+   06:30 AM-01:30 PM
+
+Friday 03/06
+   OFF
+
+Saturday 03/07
+   300 Shift Supervisor
+   07:00 AM-02:00 PM
+
+Sunday 03/08
+   200 Hourly  Barista
+   07:00 AM-12:00 PM
+"""
+    eml = tmp_path / "forwarded.eml"
+    eml.write_text(
+        "MIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\n\n" + body,
+        encoding="utf-8",
+    )
+    raw = parse_eml(eml)
+    assert raw.employee_full_name == "Dmitry Zaripov"
+    assert "333 Alameda" in raw.location_header
+    assert raw.week_start_str == "03/02/26"
+    assert raw.week_end_str == "03/08/26"
+    assert raw.total_hours_str == "23.00"
+    assert len(raw.shifts) == 7
+
+
+def test_parse_eml_raises_when_no_name_before_header(tmp_path: Path) -> None:
+    """When every line before the schedule header is a forward artifact, parser raises."""
+    body = """---------- Forwarded message ---------
+From: nobody@example.com
+333 Alameda - Alameda Schedule for work week 03/02/26 to 03/08/26:
+Total Hours: 23.00
+Monday 03/02
+   OFF
+"""
+    eml = tmp_path / "no_name.eml"
+    eml.write_text(
+        "MIME-Version: 1.0\nContent-Type: text/plain\n\n" + body,
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="employee name"):
+        parse_eml(eml)
