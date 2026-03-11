@@ -21,8 +21,8 @@ def display_schedule(
 ) -> None:
     """Render a NormalizedSchedule as a Rich table.
 
-    When changed_row_indices is provided, those rows are styled with the updated
-    highlight (e.g. yellow #e9d4a6) to indicate they changed in this session.
+    When changed_row_indices is provided, those rows are styled with a distinct
+    text color (default background) to indicate they changed in this session.
     """
     title = (
         f"{schedule.location_code} {schedule.building_nickname}  |  "
