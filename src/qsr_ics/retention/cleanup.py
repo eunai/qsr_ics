@@ -1,4 +1,4 @@
-"""Retention cleanup routines (Phase 04)."""
+"""Retention cleanup routines (Retention_Cleanup module)."""
 
 from __future__ import annotations
 

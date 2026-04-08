@@ -1,4 +1,4 @@
-"""Unit tests for ICS export module (Phase 03)."""
+"""Unit tests for ICS export module (Export_ICS module)."""
 
 from __future__ import annotations
 

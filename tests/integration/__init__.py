@@ -1,1 +1,1 @@
-"""Integration tests (Phase 02+)."""
+"""Integration tests (pipeline modules)."""

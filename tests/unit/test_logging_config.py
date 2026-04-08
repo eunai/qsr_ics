@@ -1,4 +1,4 @@
-"""Tests for logging configuration (Phase 01)."""
+"""Tests for logging configuration (Logging module)."""
 
 import logging
 from pathlib import Path

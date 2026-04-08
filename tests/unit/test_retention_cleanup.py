@@ -1,4 +1,4 @@
-"""Unit tests for retention cleanup module (Phase 04)."""
+"""Unit tests for retention cleanup module (Retention_Cleanup module)."""
 
 from __future__ import annotations
 

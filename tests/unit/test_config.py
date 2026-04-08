@@ -1,4 +1,4 @@
-"""Tests for config loader (Phase 01)."""
+"""Tests for config loader (CLI foundation)."""
 
 import typing
 from pathlib import Path
