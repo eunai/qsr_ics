@@ -6,6 +6,7 @@ import hashlib
 import logging
 import typing
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -91,6 +92,7 @@ console = Console()
 logger = logging.getLogger("qsr_ics")
 
 _YNA_SUFFIX = " (Y/n/a)"
+_YN_SUFFIX = " (Y/n)"
 
 
 @dataclass
@@ -101,6 +103,9 @@ class _BatchPromptState:
     offer_alias: str | None = None
     offer_export: str | None = None
     set_employee_alias: str | None = None
+    supersede_newer: str | None = (
+        None  # None = ask; "y" = replace when newer for rest (set via "a")
+    )
 
 
 def _read_yna_prompt(prompt_message: str, default: str = "y") -> str:
@@ -126,17 +131,84 @@ def _read_yna_prompt(prompt_message: str, default: str = "y") -> str:
     return default
 
 
-def _sanitize_path_token(value: str) -> str:
-    """Convert text to a filesystem-friendly token for directories."""
-    normalized = "".join(ch if ch.isalnum() else "_" for ch in value.strip())
-    compact = "_".join(part for part in normalized.split("_") if part)
-    return compact or "employee"
+def _read_yn_prompt(prompt_message: str, default: str = "y") -> str:
+    """Read a y/n confirmation; return "y" or "n". Empty input -> default."""
+    raw: str = (
+        typer.prompt(
+            prompt_message + _YN_SUFFIX,
+            default=default,
+            show_default=False,
+        )
+        .strip()
+        .lower()
+    )
+    if not raw:
+        return default
+    first = raw[0]
+    if first == "y":
+        return "y"
+    if first == "n":
+        return "n"
+    return default
+
+
+def _parse_work_week_timestamp(value: str) -> datetime:
+    """Parse work_weeks.generated_timestamp (SQLite TEXT) to UTC-aware datetime."""
+    text = value.strip()
+    if "T" in text:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    naive = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    return naive.replace(tzinfo=UTC)
 
 
 def _path_fingerprint(path: Path) -> str:
     """Return a short non-reversible identifier for a source path."""
     digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()
     return digest[:12]
+
+
+def _default_export_dir(eml_path: Path | None) -> Path:
+    if eml_path is not None:
+        return eml_path.parent.parent / "export"
+    return Path.cwd() / "export"
+
+
+def _prompt_for_export_output_dir(default_dir: Path | None = None) -> Path | None:
+    if default_dir is None:
+        raw = typer.prompt(
+            "Output directory (required; blank or no to cancel)",
+            default="",
+            show_default=False,
+        ).strip()
+    else:
+        raw = typer.prompt("Output directory", default=str(default_dir)).strip()
+
+    if not raw or raw.lower() in {"n", "no"}:
+        console.print("[yellow]Export path is required; export skipped.[/yellow]")
+        return None
+
+    output_dir = Path(raw)
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        console.print(f"[red]Invalid output directory:[/red] {output_dir}")
+        return None
+    set_export_output_dir(output_dir)
+    return output_dir
+
+
+def _confirm_export_output_dir(eml_path: Path | None) -> Path | None:
+    stored_dir = get_export_output_dir()
+    if stored_dir is not None:
+        choice = _read_yn_prompt(f"Export to saved path {stored_dir}?", default="y")
+        if choice == "y":
+            return stored_dir
+        return _prompt_for_export_output_dir()
+
+    return _prompt_for_export_output_dir(_default_export_dir(eml_path))
 
 
 def _run_startup_retention_cleanup() -> None:
@@ -324,22 +396,9 @@ def _maybe_offer_export(
                     repo.set_employee_alias_by_hash(employee_hash, new_employee_alias)
                     console.print(f"[green]Employee alias set:[/green] {new_employee_alias}")
 
-    stored_dir = get_export_output_dir()
-    if stored_dir is not None:
-        output_dir = stored_dir
-    else:
-        if eml_path is not None:
-            default_dir = eml_path.parent.parent / "export"
-        else:
-            default_dir = Path.cwd() / "export"
-        output_input = typer.prompt("Output directory", default=str(default_dir)).strip()
-        output_dir = Path(output_input)
-        try:
-            output_dir.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            console.print(f"[red]Invalid output directory:[/red] {output_dir}")
-            return
-        set_export_output_dir(output_dir)
+    output_dir = _confirm_export_output_dir(eml_path)
+    if output_dir is None:
+        return
 
     output_path = export_work_week_to_ics(
         repo=repo,
@@ -392,6 +451,63 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
     conn = init_db(str(db_path))
     try:
         repo = ScheduleRepository(conn)
+        exists, is_identical, stored_ts = repo.check_existing_schedule(validated)
+
+        if exists and is_identical:
+            console.print("[dim]Schedule unchanged (identical).[/dim]")
+            logger.info(
+                "persistence skipped identical week",
+                extra={
+                    "stage": "persistence",
+                    "employee_hash": validated.employee_hash,
+                    "week_start": str(validated.week_start),
+                    "status": "unchanged",
+                },
+            )
+            return
+
+        if exists and not is_identical and stored_ts is not None:
+            incoming_ts = datetime.fromtimestamp(eml_path.stat().st_mtime, tz=UTC)
+            existing_ts = _parse_work_week_timestamp(stored_ts)
+            week_label = f"{validated.week_start} to {validated.week_end}"
+            if incoming_ts <= existing_ts:
+                console.print(
+                    "[yellow]Skipping:[/yellow] incoming file for this work week is not newer than "
+                    "the stored schedule "
+                    f"({week_label})."
+                )
+                logger.info(
+                    "persistence skipped older incoming week",
+                    extra={
+                        "stage": "persistence",
+                        "employee_hash": validated.employee_hash,
+                        "week_start": str(validated.week_start),
+                        "status": "skipped_older",
+                    },
+                )
+                return
+
+            if batch.supersede_newer != "y":
+                choice = _read_yna_prompt(
+                    "A different schedule for this employee and work week already exists. "
+                    f"The incoming file appears newer ({week_label}). Replace the stored week?",
+                    default="y",
+                )
+                if choice == "a":
+                    batch.supersede_newer = "y"
+                elif choice == "n":
+                    console.print("[dim]Kept existing schedule.[/dim]")
+                    logger.info(
+                        "persistence supersede declined",
+                        extra={
+                            "stage": "persistence",
+                            "employee_hash": validated.employee_hash,
+                            "week_start": str(validated.week_start),
+                            "status": "supersede_declined",
+                        },
+                    )
+                    return
+
         ww_id, was_updated, changed_row_indices, skipped_identical = repo.save_work_week(validated)
 
         logger.info(

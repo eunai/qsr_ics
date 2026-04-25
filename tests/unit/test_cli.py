@@ -1,7 +1,10 @@
 """Tests for CLI entrypoint."""
 
 import logging
+import os
+import time
 import typing
+from datetime import UTC
 from pathlib import Path
 
 import typer
@@ -13,11 +16,11 @@ from qsr_ics.persistence import ScheduleRepository, init_db
 runner = CliRunner()
 
 
-def test_sanitize_path_token() -> None:
-    from qsr_ics.cli import _sanitize_path_token
+def test_sanitize_employee_token_matches_export() -> None:
+    from qsr_ics.export import sanitize_employee_token
 
-    assert _sanitize_path_token(" Francisco S. ") == "Francisco_S"
-    assert _sanitize_path_token("...") == "employee"
+    assert sanitize_employee_token(" Francisco S. ") == "Francisco_S"
+    assert sanitize_employee_token("...") == "employee"
 
 
 def test_cli_help() -> None:
@@ -37,18 +40,20 @@ def test_cli_run_flagless() -> None:
 
 def test_cli_flagless_locations_menu_shows_table() -> None:
     """Flagless: choose Locations then back to menu shows locations table or empty message."""
-    result = runner.invoke(app, [], input="1\n0\n4\n")
+    result = runner.invoke(app, [], input="1\n4\n")
     assert result.exit_code == 0
     assert "Locations" in result.output
-    assert "back to menu" in result.output or "Select #" in result.output
+    out = result.output.lower()
+    assert "back to menu" in out or "select #" in out or "no locations in database yet" in out
 
 
 def test_cli_flagless_employees_menu_shows_table() -> None:
     """Flagless: choose Employees then back to menu shows employees table or empty message."""
-    result = runner.invoke(app, [], input="2\n0\n4\n")
+    result = runner.invoke(app, [], input="2\n4\n")
     assert result.exit_code == 0
     assert "Employees" in result.output
-    assert "back to menu" in result.output or "Select #" in result.output
+    out = result.output.lower()
+    assert "back to menu" in out or "select #" in out or "no employees in database yet" in out
 
 
 def test_cli_flagless_view_schedule_choice() -> None:
@@ -127,6 +132,68 @@ def test_cli_run_with_same_eml_twice_shows_unchanged() -> None:
     result = runner.invoke(app, ["--eml", str(eml_path), str(eml_path)], input=input_lines)
     assert result.exit_code == 0
     assert "unchanged" in result.output.lower() or "identical" in result.output.lower()
+
+
+def test_supersede_identical_skips_second_export_prompt() -> None:
+    """Identical second file exits before export offer; at most one export prompt."""
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    input_lines = "n\nn\nn\n\n" * 2
+    result = runner.invoke(app, ["--eml", str(eml_path), str(eml_path)], input=input_lines)
+    assert result.exit_code == 0
+    assert result.output.count("Export this schedule") <= 1
+
+
+def test_supersede_older_skips_without_replace_prompt(tmp_path: Path) -> None:
+    """Older mtime + differing content skips persist without supersede prompt."""
+    src = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    first = tmp_path / "first.eml"
+    first.write_bytes(src.read_bytes())
+    runner.invoke(app, ["--eml", str(first)], input="n\nn\nn\n\n")
+
+    second = tmp_path / "second.eml"
+    second.write_text(
+        src.read_text(encoding="utf-8").replace("08:00 AM", "09:00 AM", 1), encoding="utf-8"
+    )
+    os.utime(second, (1_000_000_000, 1_000_000_000))
+
+    result = runner.invoke(app, ["--eml", str(second)], input="")
+    assert result.exit_code == 0
+    assert "Skipping:" in result.output
+    assert "Replace the stored week" not in result.output
+
+
+def test_supersede_newer_prompts_replace(tmp_path: Path) -> None:
+    """Newer mtime + differing content prompts to replace, then continues pipeline."""
+    src = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    first = tmp_path / "first.eml"
+    first.write_bytes(src.read_bytes())
+    runner.invoke(app, ["--eml", str(first)], input="n\nn\nn\n\n")
+
+    second = tmp_path / "second.eml"
+    second.write_text(
+        src.read_text(encoding="utf-8").replace("08:00 AM", "09:00 AM", 1), encoding="utf-8"
+    )
+    future = time.time() + 10_000_000
+    os.utime(second, (future, future))
+
+    result = runner.invoke(
+        app,
+        ["--eml", str(second)],
+        input="y\nn\nn\nn\n",
+    )
+    assert result.exit_code == 0
+    assert "Replace the stored week" in result.output
+
+
+def test_parse_work_week_timestamp_sqlite_and_iso() -> None:
+    """SQLite TEXT and ISO timestamps parse to UTC-aware datetimes."""
+
+    from qsr_ics.cli import _parse_work_week_timestamp
+
+    a = _parse_work_week_timestamp("2026-01-15 12:30:45")
+    assert a.tzinfo == UTC
+    b = _parse_work_week_timestamp("2026-01-15T12:30:45")
+    assert b.tzinfo == UTC
 
 
 def test_cli_run_with_multiple_eml_files_sequentially(
@@ -476,6 +543,8 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
 ) -> None:
     """When exporting from --eml, default dir is .../export/ (filename has employee prefix)."""
     monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: None)
+    persisted: list[Path] = []
+    monkeypatch.setattr("qsr_ics.cli.set_export_output_dir", lambda path: persisted.append(path))
     loc_id = _ensure_location("100", "TestTown")
     _set_location_alias(loc_id, "Work @ Little Tokyo")
     _clear_location_full_address("100", "TestTown")
@@ -510,6 +579,7 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     assert "output_dir" in captured
     expected = schedule_root / "export"
     assert captured["output_dir"] == expected
+    assert persisted == [expected]
 
 
 def test_read_yna_prompt_parsing(monkeypatch: typing.Any) -> None:
@@ -529,8 +599,24 @@ def test_read_yna_prompt_parsing(monkeypatch: typing.Any) -> None:
         assert _read_yna_prompt("Test?", default="y") == expected
 
 
+def test_read_yn_prompt_parsing(monkeypatch: typing.Any) -> None:
+    """_read_yn_prompt returns y or n; empty/default maps to y."""
+    from qsr_ics.cli import _read_yn_prompt
+
+    for raw, expected in [
+        ("", "y"),
+        ("y", "y"),
+        ("Y", "y"),
+        ("n", "n"),
+        ("N", "n"),
+        ("a", "y"),
+    ]:
+        monkeypatch.setattr("typer.prompt", lambda *a, _r=raw, **k: _r)
+        assert _read_yn_prompt("Test?", default="y") == expected
+
+
 def test_cli_export_uses_stored_dir_when_valid(monkeypatch: typing.Any, tmp_path: Path) -> None:
-    """When get_export_output_dir returns a valid path, output dir is not prompted."""
+    """When saved path is accepted, output dir is not re-entered."""
     stored = tmp_path / "stored_export"
     stored.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: stored)
@@ -539,7 +625,7 @@ def test_cli_export_uses_stored_dir_when_valid(monkeypatch: typing.Any, tmp_path
     _clear_location_full_address("100", "TestTown")
 
     prompted: list[str] = []
-    input_iter = iter(["n", "n", "y", "n"])
+    input_iter = iter(["n", "y", "n", "y"])
 
     def _track_prompt(*args: typing.Any, **kwargs: typing.Any) -> str:
         msg = args[0] if args else ""
@@ -551,6 +637,7 @@ def test_cli_export_uses_stored_dir_when_valid(monkeypatch: typing.Any, tmp_path
     def _fake_export(
         repo: ScheduleRepository, work_week_id: int, timezone_name: str, output_dir: Path
     ) -> Path:
+        assert output_dir == stored
         output_dir.mkdir(parents=True, exist_ok=True)
         return output_dir / "dummy.ics"
 
@@ -561,6 +648,88 @@ def test_cli_export_uses_stored_dir_when_valid(monkeypatch: typing.Any, tmp_path
     assert result.exit_code == 0, result.output
     output_prompts = [p for p in prompted if "Output directory" in p]
     assert len(output_prompts) == 0, "Should not prompt for output dir when stored is set"
+    assert any("Export to saved path" in p for p in prompted)
+
+
+def test_cli_export_declines_saved_dir_and_uses_new_path(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    stored = tmp_path / "stored_export"
+    replacement = tmp_path / "replacement_export"
+    stored.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: stored)
+    persisted: list[Path] = []
+    monkeypatch.setattr("qsr_ics.cli.set_export_output_dir", lambda path: persisted.append(path))
+
+    loc_id = _ensure_location("100", "TestTown")
+    _set_location_alias(loc_id, "Work")
+    _clear_location_full_address("100", "TestTown")
+
+    captured: dict[str, Path] = {}
+
+    def _fake_export(
+        repo: ScheduleRepository, work_week_id: int, timezone_name: str, output_dir: Path
+    ) -> Path:
+        captured["output_dir"] = output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+        return output_dir / "dummy.ics"
+
+    monkeypatch.setattr("qsr_ics.cli.export_work_week_to_ics", _fake_export)
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(
+        app,
+        ["--eml", str(eml_path)],
+        input=f"n\ny\nn\nn\n{replacement}\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["output_dir"] == replacement
+    assert persisted == [replacement]
+
+
+def test_cli_export_declines_saved_dir_then_blank_skips_export(
+    monkeypatch: typing.Any, tmp_path: Path
+) -> None:
+    stored = tmp_path / "stored_export"
+    stored.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("qsr_ics.cli.get_export_output_dir", lambda: stored)
+
+    loc_id = _ensure_location("100", "TestTown")
+    _set_location_alias(loc_id, "Work")
+    _clear_location_full_address("100", "TestTown")
+
+    exported = False
+
+    def _fake_export(
+        repo: ScheduleRepository, work_week_id: int, timezone_name: str, output_dir: Path
+    ) -> Path:
+        nonlocal exported
+        exported = True
+        return output_dir / "dummy.ics"
+
+    monkeypatch.setattr("qsr_ics.cli.export_work_week_to_ics", _fake_export)
+
+    eml_path = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
+    result = runner.invoke(app, ["--eml", str(eml_path)], input="n\ny\nn\nn\n\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Export path is required" in result.output
+    assert exported is False
+
+
+def test_new_export_path_prompt_treats_no_as_cancel(monkeypatch: typing.Any) -> None:
+    from qsr_ics.cli import _prompt_for_export_output_dir
+
+    persisted = False
+    monkeypatch.setattr("typer.prompt", lambda *args, **kwargs: "no")
+    monkeypatch.setattr(
+        "qsr_ics.cli.set_export_output_dir",
+        lambda path: (_ for _ in ()).throw(AssertionError("should not persist")),
+    )
+
+    assert _prompt_for_export_output_dir() is None
+    assert persisted is False
 
 
 def test_cli_employees_alias_set_does_not_affect_other_employee(

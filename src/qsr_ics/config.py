@@ -50,8 +50,13 @@ def get_log_dir_path() -> Path:
 
 
 def get_database_path() -> Path:
-    """Return DATABASE_PATH as a Path; ensure parent directory exists."""
-    path = Path(DATABASE_PATH)
+    """Return DATABASE_PATH as a Path; ensure parent directory exists.
+
+    Reads ``os.environ`` on each call so tests (and subprocesses) can isolate
+    the database path without reloading the config module.
+    """
+    raw = os.getenv("DATABASE_PATH", DATABASE_PATH)
+    path = Path(raw)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

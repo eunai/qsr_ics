@@ -36,8 +36,11 @@ def _build_event_summary(location_alias: str | None, location_code: str) -> str:
     return _sanitize_summary(raw)
 
 
-def _sanitize_employee_for_filename(employee_display_name: str) -> str:
-    """Convert display name into filesystem-friendly token."""
+def sanitize_employee_token(employee_display_name: str) -> str:
+    """Convert display name or alias into a filesystem-friendly token.
+
+    Used for export subfolder names and for the employee prefix in `.ics` filenames.
+    """
     normalized = "".join(ch if ch.isalnum() else "_" for ch in employee_display_name.strip())
     compact = "_".join(part for part in normalized.split("_") if part)
     return compact or "employee"
@@ -45,7 +48,7 @@ def _sanitize_employee_for_filename(employee_display_name: str) -> str:
 
 def build_export_filename(employee_display_name: str, week_start: str, week_end: str) -> str:
     """Build output filename: {employee}_{week_start}_{week_end}.ics."""
-    employee_token = _sanitize_employee_for_filename(employee_display_name)
+    employee_token = sanitize_employee_token(employee_display_name)
     return f"{employee_token}_{week_start}_{week_end}.ics"
 
 
@@ -161,7 +164,10 @@ def export_work_week_to_ics(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     file_name_employee = employee_alias if employee_alias else employee_display_name
-    output_file = output_dir / build_export_filename(file_name_employee, week_start, week_end)
+    employee_token = sanitize_employee_token(file_name_employee)
+    employee_dir = output_dir / employee_token
+    employee_dir.mkdir(parents=True, exist_ok=True)
+    output_file = employee_dir / build_export_filename(file_name_employee, week_start, week_end)
     ical_bytes = calendar.to_ical()
     # RFC 5545: force canonical CRLF delimiters across platforms/serializers.
     if ical_bytes:

@@ -1,6 +1,7 @@
 """Tests for the ScheduleRepository (persistence layer)."""
 
 import sqlite3
+from dataclasses import replace
 
 from qsr_ics.models import NormalizedSchedule
 from qsr_ics.persistence.repository import ScheduleRepository
@@ -55,6 +56,45 @@ def test_upsert_location_deduplicates(in_memory_db: sqlite3.Connection) -> None:
     assert lid1 == lid2
 
 
+def test_check_existing_schedule_no_row(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    """No employee/week persisted yet."""
+    repo = ScheduleRepository(in_memory_db)
+    assert repo.check_existing_schedule(sample_normalized_schedule) == (False, False, None)
+
+
+def test_check_existing_schedule_identical(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    repo = ScheduleRepository(in_memory_db)
+    repo.save_work_week(sample_normalized_schedule)
+    exists, identical, ts = repo.check_existing_schedule(sample_normalized_schedule)
+    assert exists is True
+    assert identical is True
+    assert ts is not None
+
+
+def test_check_existing_schedule_different(
+    in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
+) -> None:
+    from datetime import time
+
+    repo = ScheduleRepository(in_memory_db)
+    repo.save_work_week(sample_normalized_schedule)
+    modified_shifts = list(sample_normalized_schedule.shifts)
+    modified_shifts[0] = replace(
+        modified_shifts[0],
+        shift_start=time(10, 0),
+        shift_end=time(18, 0),
+    )
+    modified = replace(sample_normalized_schedule, shifts=modified_shifts)
+    exists, identical, ts = repo.check_existing_schedule(modified)
+    assert exists is True
+    assert identical is False
+    assert ts is not None
+
+
 def test_save_work_week(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
@@ -94,7 +134,6 @@ def test_overwrite_policy_when_different(
     in_memory_db: sqlite3.Connection, sample_normalized_schedule: NormalizedSchedule
 ) -> None:
     """Overwriting with different shifts replaces week and returns updated + changed indices."""
-    from dataclasses import replace
     from datetime import time
 
     repo = ScheduleRepository(in_memory_db)

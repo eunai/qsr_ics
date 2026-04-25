@@ -58,6 +58,21 @@ def test_overwrite_identical_skips_write(
     assert cur.fetchone()[0] == 7
 
 
+def test_check_existing_schedule_matches_saved_week(
+    sample_eml_path: Path, in_memory_db: sqlite3.Connection
+) -> None:
+    """After one save, check_existing_schedule reports identical for the same parsed week."""
+    raw = parse_eml(sample_eml_path)
+    normalized = normalize_schedule(raw)
+    validated = validate_schedule(normalized)
+    repo = ScheduleRepository(in_memory_db)
+    repo.save_work_week(validated)
+    exists, identical, ts = repo.check_existing_schedule(validated)
+    assert exists is True
+    assert identical is True
+    assert ts is not None
+
+
 def test_pipeline_creates_employee_and_location(
     sample_eml_path: Path, in_memory_db: sqlite3.Connection
 ) -> None:

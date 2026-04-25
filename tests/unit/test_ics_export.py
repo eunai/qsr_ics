@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from icalendar import Calendar
@@ -39,6 +40,7 @@ def test_export_work_week_to_ics_structure_and_timezone(
     ww_id = _save_schedule(in_memory_db, sample_normalized_schedule)
     repo = ScheduleRepository(in_memory_db)
     output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
+    assert output == tmp_path / "Jane_D" / "Jane_D_2026-02-16_2026-02-22.ics"
     assert output.exists()
 
     calendar = Calendar.from_ical(output.read_bytes())
@@ -127,6 +129,32 @@ def test_export_uses_employee_alias_in_filename(
 
     output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
     assert output.name == "francis_2026-02-16_2026-02-22.ics"
+    assert output.parent.name == "francis"
+    assert output.parent.parent == tmp_path
+
+
+def test_two_employees_export_to_sibling_subfolders(
+    in_memory_db: sqlite3.Connection,
+    sample_normalized_schedule: NormalizedSchedule,
+    tmp_path: Path,
+) -> None:
+    """subfolder-two-employees: two different employees produce two sibling subfolders."""
+    repo = ScheduleRepository(in_memory_db)
+    ww_jane = _save_schedule(in_memory_db, sample_normalized_schedule)
+    bob_sched = replace(
+        sample_normalized_schedule,
+        employee_display_name="Bob X",
+        employee_hash="0" * 64,
+    )
+    ww_bob = _save_schedule(in_memory_db, bob_sched)
+
+    out_jane = export_work_week_to_ics(repo, ww_jane, "America/Los_Angeles", tmp_path)
+    out_bob = export_work_week_to_ics(repo, ww_bob, "America/Los_Angeles", tmp_path)
+
+    assert out_jane.parent.name == "Jane_D"
+    assert out_bob.parent.name == "Bob_X"
+    assert out_jane.parent != out_bob.parent
+    assert not list(tmp_path.glob("*.ics"))
 
 
 def test_export_uses_full_address_when_set(

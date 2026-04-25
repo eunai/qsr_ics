@@ -119,6 +119,44 @@ class ScheduleRepository:
         )
         return cur.fetchall()
 
+    def check_existing_schedule(
+        self, schedule: NormalizedSchedule
+    ) -> tuple[bool, bool, str | None]:
+        """Return whether a week already exists and whether it matches incoming shifts.
+
+        Read-only: does not insert employees/locations or modify work_weeks.
+
+        Returns:
+            (exists, is_identical, generated_timestamp).
+            When no row exists for this employee hash + week, returns (False, False, None).
+            When a row exists, generated_timestamp is the stored TEXT value from work_weeks.
+        """
+        cur = self._conn.execute(
+            "SELECT id FROM employees WHERE employee_hash = ?",
+            (schedule.employee_hash,),
+        )
+        emp_row = cur.fetchone()
+        if emp_row is None:
+            return (False, False, None)
+        employee_id = int(emp_row[0])
+        week_start_iso = schedule.week_start.isoformat()
+        week_end_iso = schedule.week_end.isoformat()
+        cur = self._conn.execute(
+            """SELECT id, generated_timestamp FROM work_weeks
+               WHERE employee_id = ? AND week_start = ? AND week_end = ?""",
+            (employee_id, week_start_iso, week_end_iso),
+        )
+        ww_row = cur.fetchone()
+        if ww_row is None:
+            return (False, False, None)
+        work_week_id = int(ww_row[0])
+        gen_ts = str(ww_row[1])
+        existing_rows = self.get_shifts_for_work_week(work_week_id)
+        existing_tuples = [(r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7])) for r in existing_rows]
+        new_keys = [_shift_key(s) for s in schedule.shifts]
+        is_identical = len(existing_tuples) == len(new_keys) and existing_tuples == new_keys
+        return (True, is_identical, gen_ts)
+
     def save_work_week(self, schedule: NormalizedSchedule) -> tuple[int, bool, list[int], bool]:
         """Persist a full schedule with overwrite-on-conflict semantics.
 

@@ -1,5 +1,6 @@
 """Tests for config loader (CLI foundation)."""
 
+import os
 import typing
 from pathlib import Path
 
@@ -27,6 +28,18 @@ def test_config_retention_ints() -> None:
     assert isinstance(config.RETENTION_DAYS_LOGS, int)
     assert config.RETENTION_DAYS_SCHEDULE > 0
     assert config.RETENTION_DAYS_LOGS > 0
+
+
+def test_get_database_path_reads_environment_each_call(tmp_path: Path) -> None:
+    """get_database_path uses os.environ['DATABASE_PATH'] on each call (tests can isolate DB)."""
+    from qsr_ics.config import get_database_path
+
+    db1 = tmp_path / "db1" / "a.db"
+    db2 = tmp_path / "db2" / "b.db"
+    os.environ["DATABASE_PATH"] = str(db1)
+    assert get_database_path().resolve() == db1.resolve()
+    os.environ["DATABASE_PATH"] = str(db2)
+    assert get_database_path().resolve() == db2.resolve()
 
 
 def test_get_log_dir_path_creates_dir(tmp_path: Path) -> None:

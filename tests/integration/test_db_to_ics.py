@@ -23,7 +23,7 @@ def test_db_to_ics(sample_eml_path: Path, in_memory_db: sqlite3.Connection, tmp_
     ww_id, _, _, _ = repo.save_work_week(validated)
 
     output = export_work_week_to_ics(repo, ww_id, "America/Los_Angeles", tmp_path)
-    assert output.name == "Jane_D_2026-02-16_2026-02-22.ics"
+    assert output == tmp_path / "Jane_D" / "Jane_D_2026-02-16_2026-02-22.ics"
 
     calendar = Calendar.from_ical(output.read_bytes())
     events = [component for component in calendar.walk() if component.name == "VEVENT"]
