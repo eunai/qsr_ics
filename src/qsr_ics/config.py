@@ -13,6 +13,12 @@ load_dotenv()
 _cfg_logger = logging.getLogger("qsr_ics.config")
 
 
+def _env_nonempty_str(key: str) -> str | None:
+    """Return stripped env var value, or None if missing/blank."""
+    raw = (os.environ.get(key) or "").strip()
+    return raw or None
+
+
 def _default_timezone() -> str:
     """Return system local timezone key when available.
 
@@ -43,20 +49,37 @@ RETENTION_DAYS_LOGS: int = int(os.getenv("RETENTION_DAYS_LOGS", "30"))
 
 
 def get_log_dir_path() -> Path:
-    """Return LOG_DIR as a Path; ensure it exists for logging."""
-    path = Path(LOG_DIR)
+    """Return ``LOG_DIR`` as a Path; create the directory if needed.
+
+    If the ``LOG_DIR`` **environment** variable is set and non-empty, use it.
+    Otherwise (default layout) use ``<app_root>/logs`` from ``app_config``.
+    """
+    raw = _env_nonempty_str("LOG_DIR")
+    if raw is not None:
+        path = Path(raw)
+    else:
+        from qsr_ics.app_config import get_effective_app_root
+
+        path = get_effective_app_root() / "logs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def get_database_path() -> Path:
-    """Return DATABASE_PATH as a Path; ensure parent directory exists.
+    """Return the SQLite path; ensure the parent directory exists.
 
-    Reads ``os.environ`` on each call so tests (and subprocesses) can isolate
-    the database path without reloading the config module.
+    If the ``DATABASE_PATH`` **environment** variable is set and non-empty, use it
+    (tests, CI, and developer ``.env``). Otherwise use ``<app_root>/data/qsr_ics.db``.
+    The module constant ``DATABASE_PATH`` is a legacy default for display only; it
+    does not override the app root layout.
     """
-    raw = os.getenv("DATABASE_PATH", DATABASE_PATH)
-    path = Path(raw)
+    raw = _env_nonempty_str("DATABASE_PATH")
+    if raw is not None:
+        path = Path(raw)
+    else:
+        from qsr_ics.app_config import get_effective_app_root
+
+        path = get_effective_app_root() / "data" / "qsr_ics.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

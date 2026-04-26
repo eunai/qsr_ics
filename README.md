@@ -15,23 +15,23 @@ python -m venv .venv
 
 pip install .
 cp .env.example .env
-# Edit .env: TIMEZONE, DATABASE_PATH, LOG_DIR, RETENTION_*
+# Edit .env: at least TIMEZONE; DATABASE_PATH/LOG_DIR optional (see runbook)
 ```
 
 ## Configuration
 
 - Copy `.env.example` to `.env` and set at least:
   - `TIMEZONE` — IANA name (e.g. `America/Los_Angeles`) for correct export times
-  - `DATABASE_PATH` — path to the SQLite file (user-writable)
+- Optional (omit for default per-user data layout; see `docs/public/runbook.md`):
+  - `DATABASE_PATH` — path to the SQLite file
   - `LOG_DIR` — where JSONL logs are written
-  - `RETENTION_DAYS_SCHEDULE` / `RETENTION_DAYS_LOGS` — retention windows
-
-See `.env.example` for all variables and comments.
+  - `APP_ROOT` or `QSR_APP_ROOT` — override the resolved data root
+- Retention: `RETENTION_DAYS_SCHEDULE` / `RETENTION_DAYS_LOGS` (see `.env.example`).
 
 ## Usage
 
 ```bash
-# Interactive menu: locations, employees, view schedule, optional export
+# Interactive menu: locations, employees, view schedule, Inbox scan, settings, optional export
 python -m qsr_ics
 
 # Ingest one or more .eml files or a directory of direct-child .eml files
@@ -44,6 +44,8 @@ python -m qsr_ics alias set
 ```
 
 **iOS:** Send the `.ics` as a **file attachment** (Messages, Mail, Files). Do **not** open an `https://` link to the file — iOS may treat it as a subscription calendar. Exported files use CRLF, omit `METHOD` on `VCALENDAR`, and include iOS-friendly `STATUS` / `SEQUENCE` / `TRANSP` on events.
+
+**Operator steps** (install, data folders, Inbox, uninstall) are summarized in `docs/public/runbook.md` when this repository (or a release bundle) includes that file.
 
 ## License
 

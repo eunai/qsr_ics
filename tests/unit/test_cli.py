@@ -2,6 +2,8 @@
 
 import logging
 import os
+import subprocess
+import sys
 import time
 import typing
 from datetime import UTC
@@ -31,16 +33,34 @@ def test_cli_help() -> None:
     assert ".eml" in result.output or "eml" in result.output.lower()
 
 
+def test_python_m_qsr_ics_help() -> None:
+    """`python -m qsr_ics --help` exercises package ``__main__``."""
+    repo_root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    r = subprocess.run(
+        [sys.executable, "-m", "qsr_ics", "--help"],
+        cwd=repo_root,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        env=env,
+    )
+    assert r.returncode == 0
+    out = (r.stdout or "") + (r.stderr or "")
+    assert "qsr" in out.lower() or "usage" in out.lower() or "eml" in out.lower()
+
+
 def test_cli_run_flagless() -> None:
     """Running with no args shows management menu; choosing Quit exits 0."""
-    result = runner.invoke(app, [], input="4\n")
+    result = runner.invoke(app, [], input="6\n")
     assert result.exit_code == 0
     assert "Management menu" in result.output or "Locations" in result.output
 
 
 def test_cli_flagless_locations_menu_shows_table() -> None:
     """Flagless: choose Locations then back to menu shows locations table or empty message."""
-    result = runner.invoke(app, [], input="1\n4\n")
+    result = runner.invoke(app, [], input="1\n6\n")
     assert result.exit_code == 0
     assert "Locations" in result.output
     out = result.output.lower()
@@ -49,7 +69,7 @@ def test_cli_flagless_locations_menu_shows_table() -> None:
 
 def test_cli_flagless_employees_menu_shows_table() -> None:
     """Flagless: choose Employees then back to menu shows employees table or empty message."""
-    result = runner.invoke(app, [], input="2\n4\n")
+    result = runner.invoke(app, [], input="2\n6\n")
     assert result.exit_code == 0
     assert "Employees" in result.output
     out = result.output.lower()
@@ -57,8 +77,8 @@ def test_cli_flagless_employees_menu_shows_table() -> None:
 
 
 def test_cli_flagless_view_schedule_choice() -> None:
-    """Flagless: choose View schedule (3) then Quit (4) hits interactive path."""
-    result = runner.invoke(app, [], input="3\n4\n")
+    """Flagless: choose View schedule (3) then Quit (6) hits interactive path."""
+    result = runner.invoke(app, [], input="3\n6\n")
     assert result.exit_code == 0
     out = result.output.lower()
     assert "employee" in out or "schedule" in out or "management menu" in out
@@ -70,7 +90,7 @@ def test_cli_flagless_locations_change_alias() -> None:
     result = runner.invoke(
         app,
         [],
-        input="1\n1\n1\nNewLocationAlias\n0\n4\n",
+        input="1\n1\n1\nNewLocationAlias\n0\n6\n",
     )
     assert result.exit_code == 0
     assert "Alias updated" in result.output or "updated" in result.output.lower()
@@ -93,7 +113,7 @@ def test_cli_flagless_employees_change_alias() -> None:
     result = runner.invoke(
         app,
         [],
-        input="2\n1\n1\njane_export\n0\n4\n",
+        input="2\n1\n1\njane_export\n0\n6\n",
     )
     assert result.exit_code == 0
     assert "Alias updated" in result.output or "updated" in result.output.lower()
@@ -563,6 +583,7 @@ def test_cli_eml_export_sets_employee_alias_and_uses_export_dir(
     monkeypatch.setattr("qsr_ics.cli.export_work_week_to_ics", _fake_export)
 
     schedule_root = tmp_path / "qsr_schedules"
+    monkeypatch.setattr("qsr_ics.cli.get_effective_app_root", lambda: schedule_root)
     eml_dir = schedule_root / "francis"
     eml_dir.mkdir(parents=True, exist_ok=True)
     fixture_eml = Path(__file__).parent.parent / "fixtures" / "sample_schedule.eml"
@@ -751,7 +772,7 @@ def test_cli_employees_alias_set_does_not_affect_other_employee(
     result = runner.invoke(
         app,
         [],
-        input="2\n1\n1\nfirst_alias\n0\n4\n",
+        input="2\n1\n1\nfirst_alias\n0\n6\n",
     )
     assert result.exit_code == 0
 

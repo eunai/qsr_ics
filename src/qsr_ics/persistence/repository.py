@@ -351,6 +351,23 @@ class ScheduleRepository:
         self._conn.execute("DELETE FROM employees WHERE id = ?", (employee_id,))
         self._conn.commit()
 
+    def has_ingested_content_hash(self, content_hash: str) -> bool:
+        """True if this .eml byte hash was already ingested (Inbox / scan-on-run dedupe)."""
+        cur = self._conn.execute(
+            "SELECT 1 FROM ingested_sources WHERE content_hash = ?",
+            (content_hash,),
+        )
+        return cur.fetchone() is not None
+
+    def record_ingested_content_hash(self, content_hash: str, status: str = "ok") -> None:
+        """Record a successful (or error) digest of a source .eml; no file paths stored."""
+        self._conn.execute(
+            """INSERT OR REPLACE INTO ingested_sources (content_hash, imported_at, status)
+               VALUES (?, datetime('now'), ?)""",
+            (content_hash, status),
+        )
+        self._conn.commit()
+
     def delete_work_weeks_older_than(self, cutoff_week_end: str, today_iso: str) -> int:
         """Delete old work_weeks and related shifts while preserving active current week.
 

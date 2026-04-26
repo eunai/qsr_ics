@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS shifts (
     shift_end    TEXT,
     is_off       INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS ingested_sources (
+    content_hash TEXT PRIMARY KEY,
+    imported_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    status       TEXT NOT NULL DEFAULT 'ok'
+);
 """
 
 

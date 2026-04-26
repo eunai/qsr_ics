@@ -15,6 +15,7 @@ from rich.prompt import IntPrompt
 from rich.table import Table
 from typer.core import TyperGroup
 
+from qsr_ics.app_config import get_effective_app_root, get_inbox_path_for_app, load_user_config
 from qsr_ics.config import (
     RETENTION_DAYS_LOGS,
     RETENTION_DAYS_SCHEDULE,
@@ -25,7 +26,8 @@ from qsr_ics.config import (
     set_export_output_dir,
 )
 from qsr_ics.export import export_work_week_to_ics
-from qsr_ics.ingestion import discover_eml_files, parse_eml
+from qsr_ics.first_run import run_first_run_wizard_if_needed
+from qsr_ics.ingestion import discover_eml_files, fingerprint_eml_file, parse_eml
 from qsr_ics.logging_config import setup_logging
 from qsr_ics.normalization import normalize_schedule
 from qsr_ics.persistence import ScheduleRepository, init_db
@@ -36,6 +38,7 @@ from qsr_ics.presentation import (
     display_shifts_from_db,
 )
 from qsr_ics.retention import clean_log_retention, clean_schedule_retention
+from qsr_ics.settings_flow import run_settings_menu
 from qsr_ics.validation import ValidationError, validate_schedule
 
 _MULTI_EML_SEPARATOR = "\0"
@@ -170,10 +173,8 @@ def _path_fingerprint(path: Path) -> str:
     return digest[:12]
 
 
-def _default_export_dir(eml_path: Path | None) -> Path:
-    if eml_path is not None:
-        return eml_path.parent.parent / "export"
-    return Path.cwd() / "export"
+def _default_export_dir(_eml_path: Path | None) -> Path:
+    return get_effective_app_root() / "export"
 
 
 def _prompt_for_export_output_dir(default_dir: Path | None = None) -> Path | None:
@@ -409,7 +410,36 @@ def _maybe_offer_export(
     console.print(f"[green]ICS exported:[/green] {output_path}")
 
 
-def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
+def _maybe_delete_source_eml_after_import(eml_path: Path) -> None:
+    """Optional delete of source .eml (default no); do not log or display full path in logs."""
+    if not eml_path.is_file():
+        return
+    raw = (
+        typer.prompt(
+            "Delete the imported .eml file from disk? (y/N)",
+            default="n",
+            show_default=False,
+        )
+        .strip()
+        .lower()
+    )
+    if raw != "y":
+        return
+    try:
+        eml_path.unlink()
+        console.print("[green]Source .eml file deleted.[/green]")
+    except OSError as exc:
+        console.print(f"[red]Could not delete source file.[/red] {exc}")
+
+
+def _run_eml_pipeline(
+    eml_path: Path,
+    batch: _BatchPromptState,
+    *,
+    content_fingerprint: str | None = None,
+    track_ingest: bool = False,
+    offer_source_delete: bool = False,
+) -> None:
     """Ingest → normalize → validate → persist → display."""
     if not eml_path.exists():
         console.print(f"[red]File not found:[/red] {eml_path}")
@@ -418,6 +448,19 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
     if eml_path.suffix.lower() != ".eml":
         console.print(f"[red]Expected .eml file, got:[/red] {eml_path.suffix}")
         raise typer.Exit(1)
+
+    if content_fingerprint is None and track_ingest:
+        content_fingerprint = fingerprint_eml_file(eml_path)
+    if track_ingest and content_fingerprint is not None:
+        pre_db = get_database_path()
+        pre_conn = init_db(str(pre_db))
+        try:
+            pre_repo = ScheduleRepository(pre_conn)
+            if pre_repo.has_ingested_content_hash(content_fingerprint):
+                console.print("[dim]Skipped (this file was already ingested by hash).[/dim]")
+                return
+        finally:
+            pre_conn.close()
 
     raw = parse_eml(eml_path)
     logger.info("ingestion complete", extra={"stage": "ingestion", "employee_hash": ""})
@@ -509,6 +552,8 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
                     return
 
         ww_id, was_updated, changed_row_indices, skipped_identical = repo.save_work_week(validated)
+        if track_ingest and content_fingerprint and not skipped_identical:
+            repo.record_ingested_content_hash(content_fingerprint, "ok")
 
         logger.info(
             "persistence complete",
@@ -536,6 +581,8 @@ def _run_eml_pipeline(eml_path: Path, batch: _BatchPromptState) -> None:
         _maybe_enrich_location(repo, ww_id, batch)
         _maybe_offer_alias(repo, ww_id, batch)
         _maybe_offer_export(repo, ww_id, eml_path, batch)
+        if offer_source_delete and not skipped_identical:
+            _maybe_delete_source_eml_after_import(eml_path)
     finally:
         conn.close()
 
@@ -597,18 +644,76 @@ def _run_eml_inputs(input_paths: list[Path]) -> int:
     return failed
 
 
+def _run_inbox_only_scan() -> None:
+    """Process direct-child .eml in the configured Inbox (hash dedupe in DB)."""
+    inbox = get_inbox_path_for_app()
+    try:
+        inbox.mkdir(parents=True, exist_ok=True)
+        eml_list = discover_eml_files(inbox)
+    except (FileNotFoundError, ValueError) as exc:
+        console.print(f"[yellow]Inbox error:[/yellow] {exc}")
+        return
+    if not eml_list:
+        console.print("[dim]Inbox: no .eml files.[/dim]")
+        return
+    failed = 0
+    batch = _BatchPromptState()
+    for eml_p in eml_list:
+        try:
+            _run_eml_pipeline(
+                eml_p,
+                batch,
+                track_ingest=True,
+                offer_source_delete=True,
+            )
+        except typer.Exit as exc:
+            if exc.exit_code not in {None, 0}:
+                failed += 1
+        except Exception:
+            failed += 1
+    if failed:
+        console.print(f"[yellow]{failed} file(s) in Inbox had errors.[/yellow]")
+
+
+def _maybe_inbox_scan_on_flagless_start() -> None:
+    """Optional one-shot Inbox scan when entering flagless mode."""
+    if should_skip_inbox_because_dev_env():
+        return
+    cfg = load_user_config()
+    if cfg and cfg.auto_scan_inbox_on_start:
+        _run_inbox_only_scan()
+        return
+    raw = (
+        typer.prompt("Scan Inbox for new .eml files? (y/N)", default="n", show_default=False)
+        .strip()
+        .lower()
+    )
+    if raw == "y":
+        _run_inbox_only_scan()
+
+
+def should_skip_inbox_because_dev_env() -> bool:
+    """Inbox/Settings use app config; dev tests set DATABASE_PATH in the environment."""
+    from qsr_ics.app_config import should_skip_first_run_wizard
+
+    return should_skip_first_run_wizard()
+
+
 def _run_main_menu() -> None:
-    """Flagless mode: show management menu (Locations, Employees, View schedule, Quit)."""
+    """Flagless menu: Locations, Employees, View schedule, Inbox, Settings, Quit."""
+    _maybe_inbox_scan_on_flagless_start()
     while True:
         console.print("[bold]Management menu[/bold]")
         console.print("  [cyan]1[/cyan] Locations")
         console.print("  [cyan]2[/cyan] Employees")
         console.print("  [cyan]3[/cyan] View schedule")
-        console.print("  [cyan]4[/cyan] Quit")
+        console.print("  [cyan]4[/cyan] Scan Inbox")
+        console.print("  [cyan]5[/cyan] Settings")
+        console.print("  [cyan]6[/cyan] Quit")
         try:
             choice = IntPrompt.ask(
                 "Choice",
-                default=4,
+                default=6,
                 console=console,
             )
         except (KeyboardInterrupt, EOFError):
@@ -620,6 +725,13 @@ def _run_main_menu() -> None:
         elif choice == 3:
             _run_interactive()
         elif choice == 4:
+            if should_skip_inbox_because_dev_env():
+                console.print("[dim]Inbox disabled: DATABASE_PATH is set (developer mode).[/dim]")
+            else:
+                _run_inbox_only_scan()
+        elif choice == 5:
+            run_settings_menu(console)
+        elif choice == 6:
             return
         else:
             console.print("[yellow]Invalid choice.[/yellow]")
@@ -862,6 +974,7 @@ def main(
     ] = None,
 ) -> None:
     """Run qsr_ics: interactive (list employees, view schedule) or ingest --eml."""
+    run_first_run_wizard_if_needed(console)
     setup_logging()
     _run_startup_retention_cleanup()
 

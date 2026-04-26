@@ -7,6 +7,15 @@ from qsr_ics.models import NormalizedSchedule
 from qsr_ics.persistence.repository import ScheduleRepository
 
 
+def test_ingested_content_hash_round_trip(in_memory_db: sqlite3.Connection) -> None:
+    """Ingested .eml byte hashes (no paths) for Inbox scan dedupe."""
+    repo = ScheduleRepository(in_memory_db)
+    h = "a" * 64
+    assert not repo.has_ingested_content_hash(h)
+    repo.record_ingested_content_hash(h, "ok")
+    assert repo.has_ingested_content_hash(h)
+
+
 def test_upsert_employee_creates(in_memory_db: sqlite3.Connection) -> None:
     repo = ScheduleRepository(in_memory_db)
     eid = repo.upsert_employee("Jane D", "a" * 64)

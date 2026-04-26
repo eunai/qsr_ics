@@ -4,7 +4,9 @@ import os
 import typing
 from pathlib import Path
 
-from qsr_ics import config
+import pytest
+
+from qsr_ics import app_config, config
 
 
 def test_config_has_expected_attrs() -> None:
@@ -199,3 +201,62 @@ def test_default_timezone_returns_utc_on_exception() -> None:
         mdt.now.return_value.astimezone.side_effect = Exception("tz failure")
         result = _default_timezone()
     assert result == "UTC"
+
+
+def test_get_database_path_uses_app_root_when_env_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qsr_ics.config import get_database_path
+
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    ar = tmp_path / "ar"
+    monkeypatch.setattr(app_config, "get_effective_app_root", lambda: ar)
+    p = get_database_path()
+    assert p.resolve() == (ar / "data" / "qsr_ics.db").resolve()
+    assert p.parent.is_dir()
+
+
+def test_get_log_dir_path_uses_app_root_when_env_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qsr_ics.config import get_log_dir_path
+
+    monkeypatch.delenv("LOG_DIR", raising=False)
+    ar = tmp_path / "ar2"
+    monkeypatch.setattr(app_config, "get_effective_app_root", lambda: ar)
+    p = get_log_dir_path()
+    assert p == ar / "logs"
+
+
+def test_get_export_output_dir_read_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    from qsr_ics.config import get_export_output_dir
+
+    db_file = tmp_path / "a.db"
+    st = tmp_path / "export_output_dir.txt"
+    st.write_text(str(tmp_path / "out"), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    with patch("pathlib.Path.read_text", side_effect=OSError("no read")):
+        assert get_export_output_dir() is None
+
+
+def test_get_export_output_dir_clears_temp_stored_path_even_if_clear_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+    from unittest.mock import patch
+
+    from qsr_ics.config import get_export_output_dir
+
+    db_dir = tmp_path / "d"
+    db_dir.mkdir()
+    db_file = db_dir / "a.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    temp_p = Path(tempfile.gettempdir()) / "qsr_cov_nondir"
+    state = db_dir / "export_output_dir.txt"
+    state.write_text(str(temp_p), encoding="utf-8")
+    with patch("pathlib.Path.write_text", side_effect=OSError("cannot clear")):
+        assert get_export_output_dir() is None

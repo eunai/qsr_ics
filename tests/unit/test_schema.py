@@ -13,6 +13,7 @@ def test_init_db_creates_tables(in_memory_db: sqlite3.Connection) -> None:
     assert "locations" in tables
     assert "work_weeks" in tables
     assert "shifts" in tables
+    assert "ingested_sources" in tables
 
 
 def test_init_db_creates_file(tmp_path: Path) -> None:
