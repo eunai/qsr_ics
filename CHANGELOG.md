@@ -9,5 +9,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Public documentation layout:** User-facing reference under `docs/public/` and GNU GPL v3+ `LICENSE` for the public source tree.
-- **Publish automation:** `scripts/publish.ps1` (maintainer) builds a filtered public mirror with `git filter-repo` (see private repository `AGENTS.md` / internal docs; not shipped to the public default tree).
+- **Licensing:** This project is distributed under the **GNU General Public License v3.0 or later**; see the `LICENSE` file in the repository root.
+- **Documentation:** Refined how installation and iOS import guidance are described in the public README.
