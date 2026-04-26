@@ -10,4 +10,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Licensing:** This project is distributed under the **GNU General Public License v3.0 or later**; see the `LICENSE` file in the repository root.
-- **Documentation:** Refined how installation and iOS import guidance are described in the public README.
+- **Documentation:** Refined how installation and iOS import guidance are described in the README.
+
