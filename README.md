@@ -43,7 +43,7 @@ python -m qsr_ics alias list
 python -m qsr_ics alias set
 ```
 
-**iOS / calendar import tips:** [docs/reference/eml_to_ics_iOS.md](docs/reference/eml_to_ics_iOS.md) — present under `docs/public/reference/` in the private repo; becomes `docs/reference/` in the public mirror.
+**iOS:** Send the `.ics` as a **file attachment** (Messages, Mail, Files). Do **not** open an `https://` link to the file — iOS may treat it as a subscription calendar. Exported files use CRLF, omit `METHOD` on `VCALENDAR`, and include iOS-friendly `STATUS` / `SEQUENCE` / `TRANSP` on events.
 
 ## License
 
