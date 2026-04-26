@@ -7,6 +7,7 @@ name = "qsr_ics"
 version = "1.13.0"
 description = "CLI pipeline (Python 3.13+): QSR schedule .eml → weekly .ics calendar files"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.13"
 dependencies = [
     "typer>=0.9",

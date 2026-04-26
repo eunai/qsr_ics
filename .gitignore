@@ -1,0 +1,32 @@
+# Merged with root .gitignore intent for the public source tree; public-only
+# exclusions can be added below.
+#
+# Environment and secrets
+.env
+.venv/
+venv/
+env/
+
+# Build and caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Project data (user-local)
+logs/
+*.db
+data/
+schedules/
+export/
+test_files/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
